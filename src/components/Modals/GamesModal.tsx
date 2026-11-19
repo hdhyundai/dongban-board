@@ -319,24 +319,21 @@ export default function GamesModal({ onClose }: GamesModalProps) {
           {/* Top Control Bar for Large Screen */}
           <div className="hidden lg:flex items-center justify-between px-4 py-2 bg-slate-950/90 border-b border-slate-800 z-30 shrink-0">
             <div className="flex items-center gap-2.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
               <span className="text-xs font-black text-white">
                 HD현대삼호 조선소 아케이드
               </span>
-              <span className="text-slate-600">|</span>
+              <span className="text-slate-600">/</span>
               <span className="text-xs font-bold text-amber-400">
                 {GAME_INFO[activeGame]?.title || "게임"}
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                {GAME_INFO[activeGame]?.badge}
+              <span className="text-[11px] font-medium text-slate-400">
+                · {GAME_INFO[activeGame]?.category}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-300">
-                <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                <span>월간 랭킹 순위 화면 고정</span>
-              </div>
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-400">
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
+              <span>우측 월간 랭킹 실시간 연동</span>
             </div>
           </div>
 
@@ -388,17 +385,14 @@ export default function GamesModal({ onClose }: GamesModalProps) {
                   <h3 className="text-sm font-black text-white tracking-tight">
                     월간 랭킹 순위
                   </h3>
-                  <span className="text-[10px] font-black text-amber-400 bg-amber-400/10 border border-amber-400/20 px-1.5 py-0.5 rounded-full">
+                  <span className="text-[11px] font-black text-amber-400 tabular-nums">
                     {new Date().getMonth() + 1}월
                   </span>
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 mt-1 flex items-center gap-1">
-                  <span className="text-sky-400 truncate max-w-[130px]">{GAME_INFO[activeGame]?.title || "게임"}</span>
-                  <span className="text-slate-600">|</span>
-                  <span className="flex items-center gap-1 text-[10px] text-emerald-400 shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                    실시간 고정 집계
-                  </span>
+                <div className="text-[11px] font-bold text-slate-400 mt-1 flex items-center gap-1.5">
+                  <span className="text-sky-400 truncate max-w-[140px]">{GAME_INFO[activeGame]?.title || "게임"}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-[10px] text-slate-400 shrink-0">TOP 10</span>
                 </div>
               </div>
 
@@ -558,22 +552,20 @@ function GameTab({
   return (
     <button
       onClick={() => onClick(id)}
-      className={`shrink-0 whitespace-nowrap px-3 py-2 lg:w-full lg:text-left rounded-[12px] font-bold text-[12px] lg:text-[13px] transition-all flex items-center justify-between gap-2 ${
+      className={`shrink-0 whitespace-nowrap px-2.5 py-2 lg:w-full lg:text-left rounded-[10px] font-bold text-[12px] lg:text-[12.5px] transition-all flex items-center justify-between gap-2 cursor-pointer ${
         isSelected
           ? "bg-[#002C6C] text-white shadow-md shadow-blue-900/20"
           : "bg-white lg:bg-transparent text-gray-700 hover:bg-gray-200/70 border border-gray-200 lg:border-transparent active:scale-95"
       }`}
     >
-      <div className="flex items-center gap-2 truncate">
-        <span className={isSelected ? "text-amber-300" : "text-gray-500"}>{icon}</span>
+      <div className="flex items-center gap-2 truncate min-w-0">
+        <span className={isSelected ? "text-amber-300 shrink-0" : "text-gray-500 shrink-0"}>{icon}</span>
         <span className="truncate">{label}</span>
       </div>
       {badge && (
         <span
-          className={`text-[9px] font-black px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
-            isSelected
-              ? "bg-amber-400 text-slate-900"
-              : "bg-blue-100 text-[#007AFF]"
+          className={`text-[9.5px] font-bold shrink-0 ${
+            isSelected ? "text-amber-300" : "text-slate-400"
           }`}
         >
           {badge}

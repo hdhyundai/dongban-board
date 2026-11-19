@@ -1,6 +1,9 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Play, RotateCcw, Volume2, VolumeX, Cog, Zap, Award, Sparkles, CheckCircle2 } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Play, RotateCcw, Volume2, VolumeX, Cog, Zap, Award, Flame } from "lucide-react";
+import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
+import { getGameCanvasFont } from "../../lib/gameFonts";
+import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
 
 interface PropellerTuneGameProps {
   onFinish: (score: number) => void;
@@ -10,35 +13,82 @@ interface PulseWave {
   radius: number;
   maxRadius: number;
   speed: number;
-  targetRadius: number;
   hit: boolean;
-  color: string;
+  isGolden: boolean;
+}
+
+interface CavitationBubble {
+  angle: number;
+  r: number;
+  life: number;
+  maxLife: number;
+  size: number;
 }
 
 export default function PropellerTuneGame({ onFinish }: PropellerTuneGameProps) {
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [gameState, setGameState] = useState<"READY" | "PLAYING" | "GAMEOVER">("READY");
+  const [endReason, setEndReason] = useState<"VICTORY" | "TIMEOUT">("VICTORY");
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(0);
+  const [maxCombo, setMaxCombo] = useState(0);
   const [torqueProgress, setTorqueProgress] = useState(0); // 0 to 100%
-  const [rpm, setRpm] = useState(0);
-  const [ratingText, setRatingText] = useState<{ text: string; color: string } | null>(null);
-  const [timeLeft, setTimeLeft] = useState(35);
-  const [gameOver, setGameOver] = useState(false);
+  const [rpm, setRpm] = useState(15);
+  const [overdrive, setOverdrive] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(38);
   const [isMuted, setIsMuted] = useState(gameAudio.getMuted());
 
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const timeLeftRef = useRef(35);
+  const fxRef = useRef<CanvasFXManager>(new CanvasFXManager());
+
   const stateRef = useRef({
+    isPlaying: false,
+    w: 720,
+    h: 350,
+    dpr: 1,
+    targetRadius: 118,
     propellerAngle: 0,
-    propellerSpeed: 1.2, // rad/s
+    propellerSpeed: 0.7,
     pulses: [] as PulseWave[],
+    bubbles: [] as CavitationBubble[],
     nextPulseTime: 0,
     score: 0,
     combo: 0,
+    maxCombo: 0,
     torque: 0,
-    targetRadius: 130,
-    particles: [] as { x: number; y: number; vx: number; vy: number; life: number; color: string }[],
+    timeLeft: 38,
+    perfectHits: 0,
+    waveJitter: 0.4,
+    ringPulse: 0,
   });
+
+  const finishGame = useCallback(
+    (reason: "VICTORY" | "TIMEOUT") => {
+      const st = stateRef.current;
+      if (!st.isPlaying) return;
+      st.isPlaying = false;
+
+      let finalScore = st.score;
+      if (reason === "VICTORY") {
+        const timeBonus = st.timeLeft * 120;
+        finalScore = st.score + 2500 + timeBonus;
+        st.score = finalScore;
+        gameAudio.playVictory();
+        gameAudio.playShipHorn();
+        confetti({ particleCount: 80, spread: 72, origin: { y: 0.6 } });
+      } else {
+        gameAudio.playDrop();
+      }
+
+      setScore(finalScore);
+      setMaxCombo(st.maxCombo);
+      setTorqueProgress(Math.round(st.torque));
+      setEndReason(reason);
+      setGameState("GAMEOVER");
+      onFinish(finalScore);
+    },
+    [onFinish]
+  );
 
   const toggleSound = () => {
     const muted = gameAudio.toggleMute();
@@ -46,465 +96,680 @@ export default function PropellerTuneGame({ onFinish }: PropellerTuneGameProps) 
   };
 
   const startGame = () => {
-    gameAudio.playClick();
+    gameAudio.playStart();
     gameAudio.playMetalClang(550);
-    setIsPlaying(true);
-    setGameOver(false);
+    fxRef.current.reset();
+
+    const st = stateRef.current;
+    st.isPlaying = true;
+    st.propellerAngle = 0;
+    st.propellerSpeed = 1.25;
+    st.pulses = [];
+    st.bubbles = [];
+    st.nextPulseTime = performance.now() + 550;
+    st.score = 0;
+    st.combo = 0;
+    st.maxCombo = 0;
+    st.torque = 0;
+    st.timeLeft = 38;
+    st.perfectHits = 0;
+    st.waveJitter = 0.55;
+    st.ringPulse = 0;
+
     setScore(0);
     setCombo(0);
+    setMaxCombo(0);
     setTorqueProgress(0);
     setRpm(15);
-    setRatingText(null);
-    setTimeLeft(35);
-    timeLeftRef.current = 35;
-
-    stateRef.current = {
-      propellerAngle: 0,
-      propellerSpeed: 1.2,
-      pulses: [],
-      nextPulseTime: performance.now() + 600,
-      score: 0,
-      combo: 0,
-      torque: 0,
-      targetRadius: 130,
-      particles: [],
-    };
+    setOverdrive(false);
+    setTimeLeft(38);
+    setGameState("PLAYING");
   };
 
   // Countdown timer
   useEffect(() => {
-    if (!isPlaying || gameOver) return;
+    if (gameState !== "PLAYING") return;
     const interval = setInterval(() => {
-      timeLeftRef.current -= 1;
-      setTimeLeft(timeLeftRef.current);
-      if (timeLeftRef.current <= 0) {
+      const st = stateRef.current;
+      if (!st.isPlaying) return;
+      st.timeLeft -= 1;
+      setTimeLeft(st.timeLeft);
+      if (st.timeLeft <= 0) {
         clearInterval(interval);
-        gameAudio.playDrop();
-        setGameOver(true);
-        setIsPlaying(false);
-        onFinish(stateRef.current.score);
+        finishGame("TIMEOUT");
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [isPlaying, gameOver, onFinish]);
+  }, [gameState, finishGame]);
 
-  const handleTuneAction = () => {
-    if (!isPlaying || gameOver) return;
+  const handleTuneAction = useCallback(() => {
     const st = stateRef.current;
-    const now = performance.now();
+    const fx = fxRef.current;
+    if (!st.isPlaying) return;
 
-    // Find closest pulse to target radius
+    const cx = st.w / 2;
+    const cy = st.h / 2 - 12;
+    const targetR = st.targetRadius;
+
     let closestIdx = -1;
     let minDiff = 9999;
     for (let i = 0; i < st.pulses.length; i++) {
       const p = st.pulses[i];
       if (p.hit) continue;
-      const diff = Math.abs(p.radius - p.targetRadius);
+      const diff = Math.abs(p.radius - targetR);
       if (diff < minDiff) {
         minDiff = diff;
         closestIdx = i;
       }
     }
 
-    if (closestIdx !== -1 && minDiff < 32) {
+    if (closestIdx !== -1 && minDiff < 30) {
       const p = st.pulses[closestIdx];
       p.hit = true;
 
-      let pts = 0;
-      let text = "GREAT";
+      const wasOverdrive = st.combo >= 5;
+      let basePts = 0;
+      let label = "";
+      let sub = "";
       let color = "#38bdf8";
+      let torqueGain = 5;
 
-      if (minDiff < 10) {
-        // Perfect 0.01mm tolerance
-        pts = 350;
-        text = "PERFECT (0.01mm)";
+      if (minDiff < 9.5) {
+        basePts = 380;
+        label = p.isGolden ? "★ GOLDEN PERFECT!" : "PERFECT 0.01mm";
         color = "#facc15";
+        torqueGain = p.isGolden ? 12 : 8.5;
         st.combo += 1;
-        gameAudio.playMetalClang(700 + Math.min(st.combo * 40, 600));
-      } else if (minDiff < 20) {
-        pts = 200;
-        text = "EXCELLENT (0.03mm)";
+        st.perfectHits += 1;
+        st.waveJitter = Math.max(0.04, st.waveJitter - 0.12);
+        fx.triggerHitStop(0.032);
+        fx.triggerShake(4.5, 0.14);
+        gameAudio.playMetalClang(720 + Math.min(st.combo * 45, 620));
+      } else if (minDiff < 19) {
+        basePts = 220;
+        label = p.isGolden ? "★ GOLDEN GREAT" : "EXCELLENT 0.03mm";
         color = "#34d399";
+        torqueGain = p.isGolden ? 9 : 6;
         st.combo += 1;
+        st.waveJitter = Math.max(0.08, st.waveJitter - 0.06);
         gameAudio.playMetalClang(600);
       } else {
-        pts = 100;
-        text = "GOOD (0.08mm)";
+        basePts = 110;
+        label = "GOOD 0.08mm";
         color = "#60a5fa";
+        torqueGain = 4;
         st.combo = 1;
         gameAudio.playMetalClang(500);
       }
 
-      st.score += pts * Math.min(4, Math.floor(st.combo / 4) + 1);
-      st.torque = Math.min(100, st.torque + (minDiff < 10 ? 8 : 5));
-      st.propellerSpeed = 1.2 + (st.torque / 100) * 4.0;
-
-      // Burst particles
-      for (let k = 0; k < 25; k++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 60 + Math.random() * 150;
-        st.particles.push({
-          x: p.targetRadius * Math.cos(ang),
-          y: p.targetRadius * Math.sin(ang),
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd,
-          life: 0.4 + Math.random() * 0.3,
-          color: text.includes("PERFECT") ? "#fde047" : "#38bdf8",
-        });
+      st.maxCombo = Math.max(st.maxCombo, st.combo);
+      const isNowOverdrive = st.combo >= 5;
+      if (!wasOverdrive && isNowOverdrive) {
+        gameAudio.playFever();
+        fx.triggerFlash("#facc15", 0.22);
       }
+
+      const goldMult = p.isGolden ? 2 : 1;
+      const comboMult = Math.min(4, Math.floor(st.combo / 4) + 1);
+      const overdriveMult = isNowOverdrive ? 2 : 1;
+      const earned = basePts * goldMult * comboMult * overdriveMult;
+
+      st.score += earned;
+      st.torque = Math.min(100, st.torque + torqueGain);
+      st.propellerSpeed = 1.25 + (st.torque / 100) * 5.2;
+      st.ringPulse = 1;
+
+      sub = `+${earned.toLocaleString()}점${isNowOverdrive ? " · OVERDRIVE x2" : ""}`;
+
+      // Ring burst & directional radial sparks around the alignment sensor ring
+      fx.addRing(cx, cy, targetR + 44, color, { startRadius: targetR - 4, lineWidth: 4, duration: 0.42 });
+      const sparkCount = minDiff < 9.5 ? 28 : 16;
+      for (let k = 0; k < sparkCount; k++) {
+        const ang = (k / sparkCount) * Math.PI * 2 + Math.random() * 0.2;
+        const sx = cx + Math.cos(ang) * targetR;
+        const sy = cy + Math.sin(ang) * targetR;
+        fx.burstSparks(
+          sx,
+          sy,
+          1,
+          p.isGolden || minDiff < 9.5 ? ["#fde047", "#f59e0b", "#ffffff"] : [color, "#e0f2fe"],
+          {
+            speedMin: 70,
+            speedMax: 180,
+            gravity: 30,
+            angleMin: ang - 0.35,
+            angleMax: ang + 0.35,
+            lifeMin: 0.28,
+            lifeMax: 0.55,
+          }
+        );
+      }
+      fx.addPopup(cx, cy - targetR * 0.55, label, color, {
+        subtext: sub,
+        scale: minDiff < 9.5 ? 1.18 : 1.0,
+      });
 
       setScore(st.score);
       setCombo(st.combo);
+      setMaxCombo(st.maxCombo);
+      setOverdrive(isNowOverdrive);
       setTorqueProgress(Math.round(st.torque));
-      setRpm(Math.round(15 + (st.torque / 100) * 70));
-      setRatingText({ text, color });
+      setRpm(Math.round(15 + (st.torque / 100) * 75));
 
-      // Check 100% full alignment
       if (st.torque >= 100) {
-        gameAudio.playVictory();
-        gameAudio.playShipHorn();
-        const finalScore = st.score + 3000;
-        setScore(finalScore);
-        setGameOver(true);
-        setIsPlaying(false);
-        onFinish(finalScore);
+        finishGame("VICTORY");
       }
     } else {
-      // Missed timing
       st.combo = 0;
+      st.waveJitter = Math.min(0.8, st.waveJitter + 0.2);
       setCombo(0);
-      setRatingText({ text: "MISS (허용공차 초과)", color: "#f87171" });
-      gameAudio.playDrop();
+      setOverdrive(false);
+      fx.triggerShake(5, 0.16);
+      fx.addPopup(cx, cy - targetR * 0.5, "MISS (공차 초과)", "#f87171", { scale: 1.0 });
+      gameAudio.playError();
     }
-  };
+  }, [finishGame]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
+      if (e.code === "Space" || e.code === "Enter") {
+        if (!stateRef.current.isPlaying) return;
         e.preventDefault();
         handleTuneAction();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isPlaying, gameOver]);
+  }, [handleTuneAction]);
 
-  // Main Canvas Render
+  // Persistent Canvas Render Loop + ResizeObserver
   useEffect(() => {
-    if (!isPlaying || gameOver) return;
-
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = rect.height * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    const w = rect.width;
-    const h = rect.height;
+    const syncSize = () => {
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width < 60 || rect.height < 60) return;
+      const { w, h, dpr } = setupHiDPICanvas(canvas, rect.width, rect.height, 2);
+      stateRef.current.w = w;
+      stateRef.current.h = h;
+      stateRef.current.dpr = dpr;
+      stateRef.current.targetRadius = Math.max(76, Math.min(126, Math.min(w, h) * 0.34));
+    };
 
-    let animId: number;
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(wrap);
+
+    let animId = 0;
     let lastTime = performance.now();
 
     const loop = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.08);
+      const rawDt = Math.min((now - lastTime) / 1000, 0.06);
       lastTime = now;
+      const fx = fxRef.current;
+      const dt = fx.step(rawDt);
       const st = stateRef.current;
+      const { w, h, dpr, targetRadius } = st;
+      const cx = w / 2;
+      const cy = h / 2 - 12;
 
-      // Spawn pulses at rhythmic cadence
-      if (now >= st.nextPulseTime && st.torque < 100) {
-        st.pulses.push({
-          radius: 20,
-          maxRadius: 210,
-          speed: 110 + (st.torque / 100) * 45,
-          targetRadius: st.targetRadius,
-          hit: false,
-          color: "#00e5ff",
-        });
-        const interval = Math.max(550, 1100 - (st.torque / 100) * 400);
-        st.nextPulseTime = now + interval;
-      }
+      // Always rotate propeller (slow idle in READY/GAMEOVER, fast when PLAYING)
+      const activeSpeed = st.isPlaying ? st.propellerSpeed : 0.45;
+      st.propellerAngle += activeSpeed * rawDt;
+      st.ringPulse = Math.max(0, st.ringPulse - rawDt * 3.5);
 
-      // Update propeller rotation
-      st.propellerAngle += st.propellerSpeed * dt;
+      if (st.isPlaying && dt > 0) {
+        // Spawn cavitation bubbles off blade tips at higher RPM
+        if (st.torque > 20 && Math.random() < (st.torque / 100) * 0.65) {
+          const bladeIdx = Math.floor(Math.random() * 5);
+          const tipAngle = st.propellerAngle + (bladeIdx * Math.PI * 2) / 5 - Math.PI / 2;
+          st.bubbles.push({
+            angle: tipAngle,
+            r: targetRadius * 0.72 + (Math.random() - 0.5) * 8,
+            life: 0.45,
+            maxLife: 0.45,
+            size: 1.5 + Math.random() * 2.5,
+          });
+        }
 
-      // Update pulses
-      for (let i = st.pulses.length - 1; i >= 0; i--) {
-        const p = st.pulses[i];
-        p.radius += p.speed * dt;
-        if (p.radius > p.maxRadius) {
-          if (!p.hit) {
-            // Pulse passed without hitting
-            st.combo = 0;
-            st.torque = Math.max(0, st.torque - 4);
-            setCombo(0);
-            setTorqueProgress(Math.round(st.torque));
+        // Spawn rhythmic acoustic pulses
+        if (now >= st.nextPulseTime && st.torque < 100) {
+          const isGolden = Math.random() < 0.22;
+          st.pulses.push({
+            radius: 18,
+            maxRadius: targetRadius + 62,
+            speed: (isGolden ? 124 : 104) + (st.torque / 100) * 46,
+            hit: false,
+            isGolden,
+          });
+          const interval = Math.max(540, 1080 - (st.torque / 100) * 390);
+          st.nextPulseTime = now + interval;
+        }
+
+        // Update pulses
+        for (let i = st.pulses.length - 1; i >= 0; i--) {
+          const p = st.pulses[i];
+          p.radius += p.speed * dt;
+          if (p.radius > p.maxRadius) {
+            if (!p.hit) {
+              st.combo = 0;
+              st.torque = Math.max(0, st.torque - 3.5);
+              st.waveJitter = Math.min(0.8, st.waveJitter + 0.14);
+              setCombo(0);
+              setOverdrive(false);
+              setTorqueProgress(Math.round(st.torque));
+              fx.addPopup(cx, cy - targetRadius * 0.45, "MISSED WAVE", "#f87171", { scale: 0.88 });
+            }
+            st.pulses.splice(i, 1);
           }
-          st.pulses.splice(i, 1);
         }
       }
 
-      // Update particles
-      for (let i = st.particles.length - 1; i >= 0; i--) {
-        const part = st.particles[i];
-        part.x += part.vx * dt;
-        part.y += part.vy * dt;
-        part.life -= dt;
-        if (part.life <= 0) {
-          st.particles.splice(i, 1);
-        }
+      // Update cavitation bubbles
+      for (let i = st.bubbles.length - 1; i >= 0; i--) {
+        const b = st.bubbles[i];
+        b.life -= rawDt;
+        b.r += rawDt * 24;
+        b.angle -= rawDt * 0.4;
+        if (b.life <= 0) st.bubbles.splice(i, 1);
       }
 
-      // DRAWING
-      ctx.clearRect(0, 0, w, h);
-
-      // Shaft tunnel / engine room hull background
-      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 20, w / 2, h / 2, w * 0.6);
-      bgGrad.addColorStop(0, "#131b2e");
-      bgGrad.addColorStop(0.7, "#090d16");
-      bgGrad.addColorStop(1, "#04060a");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Concentric calibration grid rings
+      // ================== DRAW ==================
       ctx.save();
-      ctx.translate(w / 2, h / 2);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const shake = fx.getShakeOffset();
+      ctx.translate(shake.x, shake.y);
 
-      for (let r = 50; r <= 180; r += 40) {
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
-        ctx.lineWidth = 1;
+      // 1. Stern-Tube Engine Room Radial Backdrop
+      const bgGrad = ctx.createRadialGradient(cx, cy, 18, cx, cy, Math.max(w, h) * 0.65);
+      bgGrad.addColorStop(0, st.combo >= 5 ? "#1f1d16" : "#132038");
+      bgGrad.addColorStop(0.65, "#090f1c");
+      bgGrad.addColorStop(1, "#04070e");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(-10, -10, w + 20, h + 20);
+
+      // Overdrive golden radial glow
+      if (st.combo >= 5 && st.isPlaying) {
+        const odGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, targetRadius * 1.5);
+        odGrad.addColorStop(0, "rgba(250, 204, 21, 0.14)");
+        odGrad.addColorStop(0.6, "rgba(245, 158, 11, 0.06)");
+        odGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = odGrad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // 2. Vernier Calibration Ticks & Concentric Rings
+      const outerTickR = targetRadius + 24;
+      for (let deg = 0; deg < 360; deg += 10) {
+        const rad = (deg * Math.PI) / 180;
+        const major = deg % 30 === 0;
+        ctx.strokeStyle = major ? "rgba(148, 163, 184, 0.3)" : "rgba(148, 163, 184, 0.12)";
+        ctx.lineWidth = major ? 1.5 : 1;
         ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.moveTo(Math.cos(rad) * (outerTickR - (major ? 7 : 3)), Math.sin(rad) * (outerTickR - (major ? 7 : 3)));
+        ctx.lineTo(Math.cos(rad) * outerTickR, Math.sin(rad) * outerTickR);
         ctx.stroke();
       }
 
-      // TARGET ALIGNMENT RING (Laser Sensor Zone)
-      const targetR = st.targetRadius;
-      ctx.strokeStyle = "rgba(0, 229, 255, 0.4)";
-      ctx.lineWidth = 3;
-      ctx.setLineDash([8, 8]);
+      for (const mult of [0.45, 0.72, 1.25]) {
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.1)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, targetRadius * mult, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Check if any unhit pulse is currently inside the Perfect tolerance window!
+      const hasPerfectWindow = st.pulses.some(
+        (p) => !p.hit && Math.abs(p.radius - targetRadius) < 10.5
+      );
+
+      // 3. Laser Alignment Target Ring
+      const ringColor = hasPerfectWindow
+        ? "#facc15"
+        : st.combo >= 5
+        ? "#fbbf24"
+        : "#00e5ff";
+
+      // Soft zone band (±10px tolerance)
+      ctx.strokeStyle = hasPerfectWindow ? "rgba(250, 204, 21, 0.28)" : "rgba(0, 229, 255, 0.1)";
+      ctx.lineWidth = 18;
       ctx.beginPath();
-      ctx.arc(0, 0, targetR, 0, Math.PI * 2);
+      ctx.arc(0, 0, targetRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Main dashed target ring
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = hasPerfectWindow ? 4 : 2.5 + st.ringPulse * 2;
+      ctx.setLineDash(hasPerfectWindow ? [] : [10, 7]);
+      ctx.beginPath();
+      ctx.arc(0, 0, targetRadius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 4 Laser Sensor Heads at 90 deg
+      // 4 Laser Sensor Pods at 90 degrees with faint radial laser beams
       for (let a = 0; a < 4; a++) {
         const rad = (a * Math.PI) / 2;
-        const sx = Math.cos(rad) * targetR;
-        const sy = Math.sin(rad) * targetR;
-        ctx.fillStyle = "#facc15";
+        const sx = Math.cos(rad) * targetRadius;
+        const sy = Math.sin(rad) * targetRadius;
+        const ex = Math.cos(rad) * (targetRadius + 30);
+        const ey = Math.sin(rad) * (targetRadius + 30);
+
+        ctx.strokeStyle = hasPerfectWindow ? "rgba(250, 204, 21, 0.65)" : "rgba(56, 189, 248, 0.35)";
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+
+        ctx.fillStyle = hasPerfectWindow ? "#fef08a" : "#facc15";
+        ctx.beginPath();
+        ctx.arc(sx, sy, hasPerfectWindow ? 5.5 : 4.2, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // DRAW EXPANDING PULSE WAVES
+      // 4. Cavitation Bubble Trail
+      for (const b of st.bubbles) {
+        const alpha = (b.life / b.maxLife) * 0.55;
+        ctx.fillStyle = `rgba(186, 230, 253, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(Math.cos(b.angle) * b.r, Math.sin(b.angle) * b.r, b.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 5. Expanding Acoustic Pulse Waves
       for (const p of st.pulses) {
         if (p.hit) continue;
-        const alpha = Math.max(0, 1 - p.radius / p.maxRadius);
-        ctx.strokeStyle = p.color;
-        ctx.globalAlpha = alpha;
-        ctx.lineWidth = 2.5;
+        const distToTarget = Math.abs(p.radius - targetRadius);
+        const inSweetSpot = distToTarget < 11;
+        const alpha = Math.max(0, 1 - Math.max(0, (p.radius - targetRadius) / 62));
+
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, alpha + 0.15);
+        ctx.strokeStyle = inSweetSpot ? "#fef08a" : p.isGolden ? "#f59e0b" : "#38bdf8";
+        ctx.lineWidth = inSweetSpot ? 4.5 : p.isGolden ? 3.5 : 2.6;
         ctx.beginPath();
         ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.globalAlpha = 1;
+
+        if (p.isGolden) {
+          ctx.strokeStyle = "rgba(254, 240, 138, 0.65)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(4, p.radius - 6), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
-      // DRAW PARTICLES
-      for (const pt of st.particles) {
-        ctx.fillStyle = pt.color;
-        ctx.globalAlpha = Math.max(0, pt.life / 0.7);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-
-      // DRAW 5-BLADE BRONZE PROPELLER
+      // 6. CNC-Machined 5-Blade Ni-Al-Bronze Propeller
+      const bladeLength = targetRadius * 0.74;
       ctx.save();
       ctx.rotate(st.propellerAngle);
 
-      const numBlades = 5;
-      const bladeLength = 95;
-
-      for (let b = 0; b < numBlades; b++) {
+      for (let b = 0; b < 5; b++) {
         ctx.save();
-        ctx.rotate((b * Math.PI * 2) / numBlades);
+        const bAngle = (b * Math.PI * 2) / 5;
+        ctx.rotate(bAngle);
 
-        // Skewed Bronze Blade Contour
-        const bladeGrad = ctx.createLinearGradient(0, 0, 0, -bladeLength);
-        bladeGrad.addColorStop(0, "#b45309"); // dark bronze hub
-        bladeGrad.addColorStop(0.5, "#d97706"); // golden amber blade
-        bladeGrad.addColorStop(1, "#fef08a"); // polished tip edge
+        // Specular brightness varies as blade sweeps under top overhead shipyard lamp
+        const worldAngle = st.propellerAngle + bAngle;
+        const lampReflect = Math.max(0, Math.cos(worldAngle));
+
+        const bladeGrad = ctx.createLinearGradient(-16, -15, 24, -bladeLength);
+        bladeGrad.addColorStop(0, "#78350f");
+        bladeGrad.addColorStop(0.35, "#b45309");
+        bladeGrad.addColorStop(0.72, lampReflect > 0.5 ? "#fbbf24" : "#d97706");
+        bladeGrad.addColorStop(1, lampReflect > 0.4 ? "#fef9c3" : "#fde047");
 
         ctx.fillStyle = bladeGrad;
         ctx.beginPath();
-        ctx.moveTo(0, -18);
-        // Hydrodynamic airfoil curvature
-        ctx.bezierCurveTo(22, -35, 38, -65, 12, -bladeLength);
-        ctx.bezierCurveTo(-15, -95, -28, -60, -8, -25);
+        ctx.moveTo(0, -16);
+        ctx.bezierCurveTo(bladeLength * 0.26, -bladeLength * 0.36, bladeLength * 0.42, -bladeLength * 0.72, bladeLength * 0.12, -bladeLength);
+        ctx.bezierCurveTo(-bladeLength * 0.18, -bladeLength * 0.98, -bladeLength * 0.3, -bladeLength * 0.62, -bladeLength * 0.09, -bladeLength * 0.24);
         ctx.closePath();
         ctx.fill();
 
-        // High polished leading edge highlight
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+        // Machined metallic leading-edge highlight
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.28 + lampReflect * 0.38})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(2, -22);
-        ctx.bezierCurveTo(20, -40, 32, -65, 10, -bladeLength + 2);
+        ctx.moveTo(2, -20);
+        ctx.bezierCurveTo(bladeLength * 0.22, -bladeLength * 0.42, bladeLength * 0.34, -bladeLength * 0.7, bladeLength * 0.1, -bladeLength + 2);
         ctx.stroke();
 
         ctx.restore();
       }
 
-      // Propeller Hub Bossing (Center Cone)
-      const hubGrad = ctx.createRadialGradient(-3, -3, 2, 0, 0, 24);
-      hubGrad.addColorStop(0, "#fbbf24");
-      hubGrad.addColorStop(0.7, "#78350f");
+      // Propeller Hub Bossing Cone
+      const hubR = Math.max(18, targetRadius * 0.19);
+      const hubGrad = ctx.createRadialGradient(-4, -4, 2, 0, 0, hubR);
+      hubGrad.addColorStop(0, "#fef08a");
+      hubGrad.addColorStop(0.55, "#b45309");
       hubGrad.addColorStop(1, "#451a03");
       ctx.fillStyle = hubGrad;
       ctx.beginPath();
-      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.arc(0, 0, hubR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "#fde68a";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-      // Hub Cap Bolts (6 bolts)
+      // 6 Precision Hub Cap Bolts
       for (let bolt = 0; bolt < 6; bolt++) {
         const bRad = (bolt * Math.PI * 2) / 6;
-        const bx = Math.cos(bRad) * 15;
-        const by = Math.sin(bRad) * 15;
-        ctx.fillStyle = "#fef08a";
+        const bx = Math.cos(bRad) * (hubR * 0.62);
+        const by = Math.sin(bRad) * (hubR * 0.62);
+        ctx.fillStyle = "#fef9c3";
         ctx.beginPath();
-        ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+        ctx.arc(bx, by, 2.3, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      ctx.restore(); // end propeller rotate
-      ctx.restore(); // end translate center
+      ctx.restore(); // end propeller
+      ctx.restore(); // end translate(cx, cy)
 
+      // 7. Live Bottom Harmonic Resonance Oscilloscope
+      const waveY = h - 20;
+      const waveW = Math.min(w - 40, 420);
+      const waveStartX = (w - waveW) / 2;
+      ctx.save();
+      ctx.strokeStyle = st.combo >= 5 ? "#facc15" : "#38bdf8";
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      for (let px = 0; px <= waveW; px += 4) {
+        const tNorm = px / waveW;
+        const envelope = Math.sin(tNorm * Math.PI);
+        const carrier = Math.sin(tNorm * 22 + now * 0.012);
+        const noise = Math.sin(tNorm * 68 - now * 0.025) * st.waveJitter;
+        const amp = (8 + (st.torque / 100) * 4) * envelope;
+        const wy = waveY + (carrier + noise) * amp;
+        if (px === 0) ctx.moveTo(waveStartX + px, wy);
+        else ctx.lineTo(waveStartX + px, wy);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 8. World & Screen FX (Rings, Sparks, Popups, Flash)
+      fx.renderWorldFX(ctx);
+      fx.renderScreenFX(ctx, w, h);
+
+      ctx.restore();
       animId = requestAnimationFrame(loop);
     };
 
     animId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(animId);
-  }, [isPlaying, gameOver]);
+    return () => {
+      cancelAnimationFrame(animId);
+      ro.disconnect();
+    };
+  }, []);
 
   return (
-    <div className="w-full max-w-4xl mx-auto flex flex-col items-center select-none font-hd">
+    <div className="w-full h-full flex-1 min-h-0 flex flex-col select-none font-hd bg-slate-950 rounded-xl lg:rounded-2xl overflow-hidden text-white">
       {/* Header */}
-      <div className="w-full bg-slate-900 border border-slate-800 text-white px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-md mb-2">
+      <div className="w-full bg-slate-900 border-b border-slate-800 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-yellow-600 flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
-            <Cog className="w-4 h-4 text-white" />
+            <Cog className="w-4 h-4 text-slate-950" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm sm:text-base font-bold text-white">선박 프로펠러 & 샤프트 얼라인먼트</h3>
-              <span className="text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">
+              <h3 className="text-xs sm:text-sm font-black text-white">프로펠러 축계 얼라인먼트</h3>
+              <span className="text-[11px] font-bold text-amber-400 tabular-nums border-l border-slate-700 pl-2">
                 {rpm} RPM
               </span>
+              {overdrive && gameState === "PLAYING" && (
+                <span className="text-[10px] font-black text-amber-300 flex items-center gap-0.5">
+                  <Flame className="w-3 h-3 text-amber-400" />
+                  OVERDRIVE x2
+                </span>
+              )}
             </div>
-            <p className="text-xs text-slate-400 font-normal hidden sm:block">
-              공진 펄스가 청색 레이저 센서 링에 도달할 때 타이밍에 맞춰 토크를 튜닝하세요!
-            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 text-xs font-semibold">
-          <div className="bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/60 text-center">
-            <span className="text-slate-400 block text-[9px] font-medium">조율 잔여시간</span>
-            <span className={`text-xs sm:text-sm font-bold tabular-nums ${timeLeft <= 10 ? "text-rose-400 animate-pulse" : "text-amber-400"}`}>
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          {combo >= 2 && gameState === "PLAYING" && (
+            <div className="bg-amber-500/20 border border-amber-400/40 px-2.5 py-1 rounded-lg text-amber-300 font-black tabular-nums">
+              {combo} COMBO
+            </div>
+          )}
+
+          <div className="bg-slate-800/90 px-2.5 py-1 rounded-lg border border-slate-700/70 tabular-nums">
+            <span className={`font-bold ${timeLeft <= 10 ? "text-rose-400" : "text-slate-200"}`}>
               {timeLeft}초
             </span>
           </div>
 
-          <div className="bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/60 text-center">
-            <span className="text-slate-400 block text-[9px] font-medium">얼라인먼트 점수</span>
-            <span className="text-xs sm:text-sm font-bold text-amber-400 tabular-nums">
-              {score.toLocaleString()}점
-            </span>
+          <div className="bg-slate-800/90 px-3 py-1 rounded-lg border border-amber-500/30 flex items-center gap-1.5">
+            <Award className="w-3.5 h-3.5 text-amber-400" />
+            <span className="font-black text-amber-400 tabular-nums">{score.toLocaleString()}점</span>
           </div>
 
           <button
             onClick={toggleSound}
-            className="p-1.5 sm:p-2 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 text-slate-300 transition-all active:scale-95 shrink-0"
+            className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 text-slate-300 active:scale-95 cursor-pointer"
             title={isMuted ? "소리 켜기" : "음소거"}
           >
-            {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            {isMuted ? (
+              <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+            )}
           </button>
         </div>
       </div>
 
-      {/* Main Screen */}
+      {/* Main Canvas Viewport */}
       <div
-        onClick={handleTuneAction}
-        className="w-full relative rounded-xl overflow-hidden border border-slate-800 shadow-xl bg-slate-950 h-[310px] sm:h-[340px] md:h-[360px] flex items-center justify-center cursor-pointer"
+        ref={wrapRef}
+        onPointerDown={handleTuneAction}
+        className="w-full relative flex-1 min-h-0 bg-slate-950 overflow-hidden cursor-pointer touch-none"
       >
-        <canvas ref={canvasRef} className="w-full h-full" />
+        <canvas ref={canvasRef} className="w-full h-full block" />
 
-        {/* Rating text popup */}
-        {ratingText && isPlaying && (
-          <div
-            key={Date.now()}
-            className="absolute top-10 left-1/2 -translate-x-1/2 font-bold text-base sm:text-lg drop-shadow-lg animate-in fade-in zoom-in-75 duration-150 pointer-events-none"
-            style={{ color: ratingText.color }}
-          >
-            {ratingText.text}
-          </div>
-        )}
-
-        {/* Combo HUD */}
-        {combo > 1 && isPlaying && (
-          <div className="absolute top-3 left-3 bg-slate-900/80 backdrop-blur-md border border-slate-700/60 px-3 py-1.5 rounded-lg text-white pointer-events-none animate-bounce">
-            <span className="text-[9px] text-amber-400 font-bold block uppercase tracking-widest">COMBO</span>
-            <span className="text-xs sm:text-sm font-bold text-white">{combo} 연속 일치</span>
-          </div>
-        )}
-
-        {/* Start Overlay */}
-        {!isPlaying && !gameOver && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-6 text-center z-20">
-            <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-3 text-amber-400 shadow-md">
+        {/* Ready Overlay */}
+        {gameState === "READY" && (
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-20">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-3 text-amber-400">
               <Cog className="w-6 h-6" />
             </div>
-            <h2 className="text-base sm:text-lg md:text-xl font-bold text-white mb-1.5">프로펠러 축계 정렬 튜너</h2>
-            <p className="text-slate-300 text-xs sm:text-[13px] max-w-sm mb-4 leading-relaxed font-normal">
-              70톤급 청동 프로펠러의 미세 공진을 조율합니다.<br />
-              화면을 클릭하거나 <span className="text-amber-400 font-bold">[스페이스바]</span>를 눌러 원형 링에 파동이 겹치는 순간을 튜닝하세요!
+            <h2 className="text-lg sm:text-xl font-black text-white mb-1">
+              프로펠러 축계 리듬 정렬
+            </h2>
+            <p className="text-slate-300 text-xs sm:text-sm mb-4">
+              퍼져나가는 파동이 바깥 링과 겹칠 때 맞춰 체결률 100%를 달성하세요.
             </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-sky-400 mb-0.5">클릭 · Space</div>
+                <div className="text-xs font-bold text-white">타이밍 튜닝</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">링이 황금빛일 때 입력</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-amber-400 mb-0.5">★ 황금 파동</div>
+                <div className="text-xs font-bold text-white">점수·체결률 2배</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">이중 황금 링 절대 사수</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">5연속 콤보</div>
+                <div className="text-xs font-bold text-white">오버드라이브 x2</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">100% 조기 달성 시 시간 보너스</div>
+              </div>
+            </div>
+
             <button
-              onClick={startGame}
-              className="px-6 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-slate-950 font-bold text-xs sm:text-sm rounded-xl shadow-md active:scale-95 transition-all flex items-center gap-2"
+              onClick={(e) => {
+                e.stopPropagation();
+                startGame();
+              }}
+              className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm rounded-xl shadow-lg shadow-amber-500/25 active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-slate-950" />
-              정밀 얼라인먼트 개시
+              정렬 시작
             </button>
           </div>
         )}
 
-        {/* Game Clear / 100% Torque Calibration */}
-        {gameOver && (
-          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-6 text-center z-20 animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-2.5 text-amber-400">
+        {/* Game Over Overlay (Accurate Victory vs Timeout) */}
+        {gameState === "GAMEOVER" && (
+          <div className="absolute inset-0 bg-slate-950/88 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in zoom-in-95 duration-200">
+            <div
+              className={`w-12 h-12 rounded-xl border flex items-center justify-center mb-2.5 ${
+                endReason === "VICTORY"
+                  ? "bg-amber-500/20 border-amber-500/40 text-amber-400"
+                  : "bg-slate-800 border-slate-700 text-slate-300"
+              }`}
+            >
               <Award className="w-7 h-7" />
             </div>
-            <span className="text-[10px] font-bold text-amber-400 tracking-widest uppercase mb-1">ALIGNMENT COMPLETE</span>
-            <h3 className="text-base sm:text-lg md:text-xl font-bold text-white mb-1.5">
-              축계 정렬 100% 오차 제로 완료!
+            <span className="text-[10px] font-bold text-amber-400 tracking-widest uppercase mb-1">
+              {endReason === "VICTORY" ? "ALIGNMENT COMPLETE" : "TIME EXPIRED"}
+            </span>
+            <h3 className="text-base sm:text-xl font-black text-white mb-1.5">
+              {endReason === "VICTORY"
+                ? "축계 정렬 100% 오차 제로 완료!"
+                : `조율 시간 종료 (체결률 ${torqueProgress}%)`}
             </h3>
-            <p className="text-slate-300 text-xs sm:text-[13px] mb-3 max-w-sm font-normal">
-              완벽한 공진 댐핑으로 주기관 85 RPM 전속 항해가 승인되었습니다.
+            <p className="text-slate-300 text-xs sm:text-[13px] mb-4 max-w-sm">
+              {endReason === "VICTORY"
+                ? `완벽한 공진 댐핑으로 주기관 90 RPM 전속 항해가 승인되었습니다. (잔여시간 보너스 포함)`
+                : "제한 시간 내 100% 토크 체결을 달성하면 대형 보너스 점수를 획득할 수 있습니다."}
             </p>
-            <div className="bg-slate-900 border border-slate-800 px-5 py-2.5 rounded-xl text-center mb-4 min-w-[180px]">
-              <span className="text-[10px] text-slate-400 block mb-0.5">최종 공인 점수</span>
-              <span className="text-xl sm:text-2xl font-bold text-amber-400 tabular-nums">{score.toLocaleString()}점</span>
+            <div className="grid grid-cols-3 gap-2.5 mb-5 w-full max-w-sm">
+              <div className="bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl">
+                <span className="text-[10px] text-slate-400 block">최종 점수</span>
+                <span className="text-base font-black text-amber-400 tabular-nums">
+                  {score.toLocaleString()}
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl">
+                <span className="text-[10px] text-slate-400 block">최종 체결률</span>
+                <span className="text-base font-black text-emerald-400 tabular-nums">
+                  {torqueProgress}%
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl">
+                <span className="text-[10px] text-slate-400 block">최대 콤보</span>
+                <span className="text-base font-black text-white tabular-nums">{maxCombo}</span>
+              </div>
             </div>
             <button
-              onClick={startGame}
-              className="px-6 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-slate-950 font-bold text-xs sm:text-sm rounded-xl active:scale-95 transition-all flex items-center gap-2"
+              onClick={(e) => {
+                e.stopPropagation();
+                startGame();
+              }}
+              className="px-6 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm rounded-xl active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               다시 조율하기
@@ -513,16 +778,16 @@ export default function PropellerTuneGame({ onFinish }: PropellerTuneGameProps) 
         )}
       </div>
 
-      {/* Torque Progress Bar & Spacebar Tap Button */}
-      <div className="w-full mt-2 flex flex-col sm:flex-row items-center gap-3 bg-slate-900/90 border border-slate-800 p-2 sm:p-2.5 rounded-xl">
+      {/* Bottom Torque Progress Bar & Action Button */}
+      <div className="w-full flex flex-col sm:flex-row items-center gap-3 bg-slate-900 border-t border-slate-800 px-3.5 py-2 shrink-0">
         <div className="flex-1 w-full">
           <div className="flex justify-between items-center text-[11px] mb-1 font-semibold">
             <span className="text-slate-300">토크 볼트 체결률 (Torque Calibration)</span>
-            <span className="text-amber-400 font-bold tabular-nums">{torqueProgress}% / 100%</span>
+            <span className="text-amber-400 font-black tabular-nums">{torqueProgress}% / 100%</span>
           </div>
           <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-slate-700">
             <div
-              className="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400 rounded-full transition-all duration-150 shadow-sm"
+              className="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400 rounded-full transition-all duration-150"
               style={{ width: `${torqueProgress}%` }}
             />
           </div>
@@ -530,11 +795,11 @@ export default function PropellerTuneGame({ onFinish }: PropellerTuneGameProps) 
 
         <button
           onClick={handleTuneAction}
-          disabled={!isPlaying}
-          className="w-full sm:w-auto px-5 py-2 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-slate-950 font-bold text-xs sm:text-sm rounded-lg shadow-sm active:scale-95 transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-50"
+          disabled={gameState !== "PLAYING"}
+          className="w-full sm:w-auto px-5 py-2 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs sm:text-sm rounded-lg shadow-sm active:scale-95 transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-45 cursor-pointer"
         >
           <Zap className="w-3.5 h-3.5 fill-slate-950" />
-          타이밍 터치 / SPACEBAR
+          타이밍 튜닝 [SPACE]
         </button>
       </div>
     </div>

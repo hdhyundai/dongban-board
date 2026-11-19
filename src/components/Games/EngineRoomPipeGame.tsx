@@ -1186,45 +1186,42 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
 
         {/* READY / Intro Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center text-white z-20">
-            <div className="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center mb-3 text-cyan-400 shadow-xl shadow-cyan-500/20">
-              <Activity className="w-7 h-7" />
+          <div className="absolute inset-0 bg-slate-950/88 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center text-white z-20">
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center mb-3 text-cyan-400 shadow-xl shadow-cyan-500/20">
+              <Activity className="w-6 h-6" />
             </div>
 
             <h3 className="text-lg sm:text-xl font-black mb-1 text-white">
-              HD현대삼호 기관실 복합 배관 CAD 라우팅
+              기관실 냉각수 배관 연결
             </h3>
-            <div className="text-xs text-cyan-400 font-bold mb-3">
-              Seawater & Central Heat Exchanger Piping System
-            </div>
-
-            <p className="text-xs text-slate-300 max-w-md mb-4 leading-relaxed font-medium">
-              좌측 <strong className="text-cyan-400">해수 공급 펌프(HD-SWP 01)</strong>에서 우측{" "}
-              <strong className="text-emerald-400">주기관 판형 열교환기(M/E PHE)</strong>까지 배관 노드를 클릭하여 90°씩
-              회전시켜 완전한 밀폐 냉각 회로를 연결하세요.
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              왼쪽 해수 펌프에서 오른쪽 열교환기까지 배관을 끊김 없이 연결하세요.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-300 bg-slate-900/90 p-3 rounded-xl border border-slate-800 mb-5 max-w-lg w-full text-left font-bold">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0" />
-                <span>배관 클릭 90° 회전</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-cyan-400 mb-0.5">1. 배관 클릭</div>
+                <div className="text-xs font-bold text-white">90° 회전 조립</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">각 노드를 눌러 방향 맞추기</div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                <span>양단 연결 시 유체 통수</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. 좌→우 연결</div>
+                <div className="text-xs font-bold text-white">냉각수 통수 확인</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">연결되면 파란 냉각수가 흐름</div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                <span>수압 16 BAR 가압 합격</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-amber-400 mb-0.5">3. 16 BAR 버튼</div>
+                <div className="text-xs font-bold text-white">수압 가압 합격</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">연결 완료 후 하단 버튼 클릭</div>
               </div>
             </div>
 
             <button
               onClick={startGame}
-              className="px-8 py-3 bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black rounded-xl shadow-lg shadow-cyan-600/30 text-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+              className="px-7 py-2.5 bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black rounded-xl shadow-lg shadow-cyan-600/30 text-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              <span>배관 CAD 설계 및 시공 시작</span>
+              <span>배관 연결 시작</span>
             </button>
           </div>
         )}
@@ -1268,11 +1265,11 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
       </div>
 
       {/* Bottom Command Action Bar */}
-      <div className="px-4 py-2.5 bg-slate-900 border-t border-slate-800 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 text-xs text-slate-300 font-medium">
-          <span className="hidden sm:inline">💡 팁: 배관 노드를 클릭하여 90° 회전시키고, 완결되면</span>
-          <span className="text-cyan-400 font-bold">[수압 16 BAR 통수 시험]</span>
-          <span className="hidden sm:inline">버튼을 눌러 승인받으세요.</span>
+      <div className="px-4 py-2.5 bg-slate-900 border-t border-slate-800 flex items-center justify-between shrink-0 gap-2">
+        <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
+          <span className="hidden sm:inline">배관 클릭으로 90° 회전 · 연결 후</span>
+          <span className="text-cyan-400 font-bold">수압 시험</span>
+          <span className="hidden sm:inline">버튼 클릭</span>
         </div>
 
         <button
@@ -1280,7 +1277,7 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
           disabled={!pipeCircuitClosed || gameState !== "PLAYING" || stateRef.current.isTesting}
           className={`px-5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all active:scale-95 cursor-pointer ${
             pipeCircuitClosed && gameState === "PLAYING" && !stateRef.current.isTesting
-              ? "bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-400/30 animate-pulse"
+              ? "bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-400/30"
               : "bg-slate-800 text-slate-500 cursor-not-allowed opacity-60"
           }`}
         >

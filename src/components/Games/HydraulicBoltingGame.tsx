@@ -1239,45 +1239,42 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
         {gameState === "READY" && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20"
+            className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20"
           >
-            <div className="w-14 h-14 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-3 text-sky-400 shadow-lg">
-              <Wrench className="w-8 h-8" />
+            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-3 text-sky-400 shadow-lg">
+              <Wrench className="w-6 h-6" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-2">
-              초대형 엔진 & 축계 유압 볼팅 마스터
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
+              엔진·축계 유압 볼팅 마스터
             </h3>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-4 leading-relaxed">
-              선박 메인 엔진과 추진축 플랜지의 거대 볼트를 전동 너트러너로 정밀 체결하세요!
-              <br />
-              <strong>1. 체결할 볼트를 직접 클릭하여 전동 공구를 장착합니다.</strong>
-              <br />
-              <strong>2. 게이지 바늘이 녹색 골든 토크 존에 올 때 체결하세요!</strong>
-              <br />
-              <span className="text-amber-400 font-bold">⚠️ 주의: 토크 미달(-150점) 및 과토크(-250점) 시 감점됩니다!</span>
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              볼트를 직접 클릭해 공구를 장착하고 녹색 토크 구간에 맞춰 체결하세요.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400 mb-6 bg-slate-900/90 px-4 py-2.5 rounded-xl border border-slate-800">
-              <div className="flex items-center gap-1.5">
-                <span className="px-2 py-0.5 bg-slate-800 rounded font-mono font-bold text-sky-300">
-                  볼트 직접 클릭
-                </span>
-                <span>공구 장착</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-sky-400 mb-0.5">1. 볼트 직접 클릭</div>
+                <div className="text-xs font-bold text-white">전동 공구 장착</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">미체결 볼트를 직접 선택</div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="px-2 py-0.5 bg-slate-800 rounded font-mono font-bold text-emerald-300">
-                  녹색 구간 [Space / 체결]
-                </span>
-                <span>정밀 체결 (+450)</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. Space · 체결 버튼</div>
+                <div className="text-xs font-bold text-white">녹색 구간 정밀 체결</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">정중앙 명중 시 +450점</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-rose-400 mb-0.5">3. 미달·과토크 감점</div>
+                <div className="text-xs font-bold text-white">범위 이탈 시 페널티</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">미달 -150점 · 과토크 -250점</div>
               </div>
             </div>
 
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-white" />
-              유압 렌치 시운전 시작
+              볼팅 작업 시작
             </button>
           </div>
         )}
@@ -1370,12 +1367,12 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
 
       {/* Action Footer: Guide and Torque Trigger */}
       <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-t border-slate-800 shrink-0 z-10 gap-2">
-        <div className="text-[11px] text-slate-400 hidden sm:flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+        <div className="text-[11px] text-slate-300 hidden sm:flex items-center gap-2">
+          <Wrench className="w-3.5 h-3.5 text-sky-400 shrink-0" />
           <span>
             {selectedBoltId !== null
-              ? `볼트 #${selectedBoltId + 1} 장착됨 · 게이지 바늘이 녹색 존에 올 때 체결하세요! (미달/초과 시 감점)`
-              : `원하는 볼트를 직접 클릭하여 전동 공구를 장착하세요.`}
+              ? `볼트 #${selectedBoltId + 1} 장착됨 · 녹색 구간에서 체결 (미달/초과 감점)`
+              : "볼트를 직접 클릭해 전동 공구를 장착하세요."}
           </span>
         </div>
 

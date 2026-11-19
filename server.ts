@@ -8,11 +8,21 @@ import { createServer as createViteServer } from "vite";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, collection, getDocs, doc, getDoc } from "firebase/firestore";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { initializeApp as initAdminApp, cert } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import cron from "node-cron";
 import nodemailer from "nodemailer";
+import {
+  AIReportDraft,
+  ReportTaskItem,
+  ReportType,
+  buildExecutiveReportHtml,
+  buildExecutiveReportPlainText,
+  getTaskTypeLabel,
+  getTeamNameById,
+  resolveTaskStatus,
+} from "./src/lib/reportTemplate";
 
 const firebaseConfig = { 
   apiKey: "AIzaSyDw_WQxhF_07Hjhmgb_rfGuOqAE7lDvw00", 
@@ -43,10 +53,22 @@ const auth = getAuth(appFb);
 const db = getFirestore(appFb);
 
 const APP_ID = 'default-app-id';
-const EMAIL_API_URL = process.env.EMAIL_API_URL || "https://script.google.com/macros/s/AKfycbxcZJZaLES5dcoMcWv3UcQdwlKFZZ6a4Yb9hbSwmr314-IEPEb1GTcadCKbCfSWSSzl/exec";
+const PRIMARY_EMAIL_WEBHOOK_URL =
+  process.env.EMAIL_API_URL ||
+  "https://script.google.com/macros/s/AKfycbxcZJZaLES5dcoMcWv3UcQdwlKFZZ6a4Yb9hbSwmr314-IEPEb1GTcadCKbCfSWSSzl/exec";
+const BACKUP_EMAIL_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbxgO-GG7aUahtXZSa9YqKP9snlr2gMJW0yB9vBSgv6a-jbQ-VFHEK1F6UYZ83tuX1fT/exec";
+const EMAIL_WEBHOOK_URLS = Array.from(
+  new Set([PRIMARY_EMAIL_WEBHOOK_URL, BACKUP_EMAIL_WEBHOOK_URL].filter(Boolean))
+);
+
+const geminiApiKey = (process.env.GEMINI_API_KEY || "").trim();
+const isVertexExpressKey =
+  geminiApiKey.startsWith("AQ.") || process.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
 
 const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || "missing_key",
+  ...(isVertexExpressKey ? { vertexai: true } : {}),
+  apiKey: geminiApiKey,
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
@@ -54,44 +76,85 @@ const ai = new GoogleGenAI({
   }
 });
 
-async function generateContentWithRetry(params: { model: string; contents: string; config?: any }, maxRetries = 3) {
+async function generateContentWithRetry(
+  params: { model: string; contents: string; config?: Record<string, any> },
+  maxRetries = 3
+) {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY가 서버 환경변수에 설정되어 있지 않습니다. 환경변수를 확인해주세요.");
+  }
+
   let lastError: any = null;
-  const modelsToTry = [params.model, "gemini-3.1-flash-lite"]; // Try primary then fallback model
-  
+  const modelsToTry = Array.from(new Set([params.model, "gemini-3.1-flash-lite"]));
+
   for (const model of modelsToTry) {
-    let delay = 1000; // start with 1s delay
+    let delay = 1000;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         console.log(`Calling Gemini API (${model}), attempt ${attempt}/${maxRetries}...`);
-        const response = await ai.models.generateContent({
-          model: model,
-          contents: params.contents,
-          config: params.config
-        });
-        if (response && response.text) {
-          return response;
+        const callConfig = { ...(params.config || {}) };
+        if (model === "gemini-3.1-flash-lite" && callConfig.thinkingConfig) {
+          delete callConfig.thinkingConfig;
         }
-        throw new Error("Empty response received from Gemini API");
+        const response = await ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: callConfig,
+        });
+        let text = "";
+        try {
+          text = response?.text || "";
+        } catch (textErr) {
+          console.warn(`Could not read response.text on ${model}:`, textErr);
+        }
+        if (text && text.trim()) {
+          return { response, text };
+        }
+        throw new Error("Gemini API로부터 빈 응답을 수신했습니다.");
       } catch (err: any) {
         lastError = err;
-        console.error(`Gemini API call failed on ${model} (attempt ${attempt}/${maxRetries}):`, err?.message || err);
-        
-        // If it's a 4xx error (e.g. 400, 403), don't retry as it's not a transient server/rate issue
-        if (err?.status && err.status >= 400 && err.status < 500) {
-          console.warn("Non-transient 4xx error. Skipping retries for this model.");
+        const status = err?.status || err?.code;
+        const rawMsg = String(err?.message || err || "");
+        console.error(`Gemini API call failed on ${model} (attempt ${attempt}/${maxRetries}):`, rawMsg);
+
+        // Non-transient auth/invalid-key errors should fail immediately without useless retries
+        if (
+          status === 401 ||
+          status === 403 ||
+          rawMsg.includes("API_KEY_INVALID") ||
+          rawMsg.includes("API key not valid")
+        ) {
+          throw new Error("Gemini API 키가 유효하지 않거나 권한이 없습니다. 서버 환경변수(GEMINI_API_KEY)를 확인해주세요.");
+        }
+
+        // For 400/404 model/schema errors, move to next fallback model without retrying same model
+        if (status && status >= 400 && status < 500 && status !== 429) {
+          console.warn(`Non-transient ${status} error on ${model}. Trying fallback model if available.`);
           break;
         }
-        
+
         if (attempt < maxRetries) {
-          console.log(`Waiting ${delay}ms before retrying...`);
-          await new Promise(resolve => setTimeout(resolve, delay));
-          delay *= 2; // exponential backoff
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          delay *= 2;
         }
       }
     }
   }
-  
-  throw lastError || new Error("Failed to generate content after retries and fallbacks.");
+
+  const finalStatus = lastError?.status || lastError?.code;
+  const finalMsg = String(lastError?.message || "");
+  if (finalStatus === 429 || finalMsg.includes("RESOURCE_EXHAUSTED") || finalMsg.includes("quota")) {
+    throw new Error("AI 요청 한도(Quota)를 일시적으로 초과했습니다. 잠시 후 다시 시도해주세요.");
+  }
+  if (finalStatus === 503 || finalMsg.includes("UNAVAILABLE") || finalMsg.includes("overloaded")) {
+    throw new Error("AI 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해주세요.");
+  }
+  throw new Error(
+    finalMsg && finalMsg.length < 220
+      ? finalMsg
+      : "AI 보고서 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요."
+  );
 }
 
 async function getFbAuth() {
@@ -134,25 +197,92 @@ function getKSTDate() {
   return new Date(utc + (3600000 * 9));
 }
 
-function formatDate(date) {
+function formatDate(date: Date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
+function formatKSTTimeHHMM(date: Date) {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatKSTDateTime(date: Date) {
+  return `${formatDate(date)} ${formatKSTTimeHHMM(date)} KST`;
+}
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const parts = String(dateStr || "").split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    const dt = getKSTDate();
+    dt.setDate(dt.getDate() + days);
+    return formatDate(dt);
+  }
+  const [y, m, d] = parts;
+  const dt = new Date(y, m - 1, d + days);
+  return formatDate(dt);
+}
+
+function truncateForAi(text: string | undefined | null, maxLen = 240): string {
+  const clean = String(text || "").trim();
+  if (!clean) return "-";
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+}
+
 
 let gmailApiBroken = false;
 
-async function sendEmail(emailAddress: string, subject: string, htmlContent: string) {
+function htmlToPlainText(html: string): string {
+  return String(html || "")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function isValidEmailAddress(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
+}
+
+async function sendEmail(
+  emailAddress: string,
+  subject: string,
+  htmlContent: string,
+  plainTextContent?: string
+): Promise<{ success: boolean; method?: string; error?: string }> {
+  const cleanRecipient = String(emailAddress || "").trim();
+  if (!isValidEmailAddress(cleanRecipient)) {
+    return {
+      success: false,
+      error: `올바르지 않은 이메일 주소 형식입니다: ${cleanRecipient || "(빈 주소)"}`,
+    };
+  }
+
+  const textBody = (plainTextContent && plainTextContent.trim()) || htmlToPlainText(htmlContent);
+
   console.log("=== SEND EMAIL ===");
-  console.log("To:", emailAddress);
+  console.log("To:", cleanRecipient);
   console.log("Subject:", subject);
 
   // 1. Try Nodemailer if SMTP_USER and SMTP_PASS/PASSWORD are available
-  const smtpUser = process.env.SMTP_USER || "hshi.dongban1@gmail.com";
-  const smtpPass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD || process.env.GMAIL_APP_PASSWORD;
-  
+  const smtpUser = (process.env.SMTP_USER || "hshi.dongban1@gmail.com").trim();
+  const rawSmtpPass =
+    process.env.SMTP_PASS || process.env.SMTP_PASSWORD || process.env.GMAIL_APP_PASSWORD || "";
+  const smtpPass = rawSmtpPass.replace(/\s+/g, "");
+
   if (smtpPass) {
     console.log(`Attempting to send via Nodemailer as ${smtpUser}...`);
     try {
@@ -165,8 +295,9 @@ async function sendEmail(emailAddress: string, subject: string, htmlContent: str
       });
       await transporter.sendMail({
         from: `"HD현대삼호 동반성장부" <${smtpUser}>`,
-        to: emailAddress,
+        to: cleanRecipient,
         subject: subject,
+        text: textBody,
         html: htmlContent
       });
       console.log("Successfully sent via Nodemailer.");
@@ -175,13 +306,10 @@ async function sendEmail(emailAddress: string, subject: string, htmlContent: str
       console.error("Nodemailer failed:", err?.message || err);
     }
   }
-  
-  let gmailApiAttempted = false;
-  let gmailApiSuccess = false;
-  let gmailError = null;
+
+  let gmailError: any = null;
 
   if (process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN && !gmailApiBroken) {
-    gmailApiAttempted = true;
     try {
       console.log("Attempting to send via Gmail API...");
       const oAuth2Client = new google.auth.OAuth2(
@@ -208,7 +336,7 @@ async function sendEmail(emailAddress: string, subject: string, htmlContent: str
 
       const messageParts = [
         `From: ${utf8FromName} <${senderEmail}>`,
-        `To: ${emailAddress}`,
+        `To: ${cleanRecipient}`,
         `Subject: ${utf8Subject}`,
         'Content-Type: text/html; charset="utf-8"',
         'MIME-Version: 1.0',
@@ -227,7 +355,6 @@ async function sendEmail(emailAddress: string, subject: string, htmlContent: str
         requestBody: { raw: encodedMessage },
       });
       console.log("Successfully sent via Gmail API.");
-      gmailApiSuccess = true;
       return { success: true, method: 'gmail_api' };
     } catch (error: any) {
       gmailError = error?.message || error;
@@ -240,193 +367,556 @@ async function sendEmail(emailAddress: string, subject: string, htmlContent: str
     }
   }
 
-  // Fallback to Webhook if Gmail API was not configured OR failed
-  try {
-    console.log("Sending email via Webhook fallback...");
-    const data = {
-      to: emailAddress,
-      subject: subject,
-      html: htmlContent,
-      htmlBody: htmlContent,
-      message: htmlContent,
-      messageHtml: htmlContent
-    };
-    const response = await fetch(EMAIL_API_URL, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    });
-    
-    if (response.ok) {
-      console.log("Successfully sent via Webhook fallback.");
-      return { success: true, method: 'webhook_fallback' };
-    } else {
+  // Fallback to Google Apps Script Webhook (verify actual JSON response body!)
+  let lastWebhookError = "";
+  for (let idx = 0; idx < EMAIL_WEBHOOK_URLS.length; idx++) {
+    const webhookUrl = EMAIL_WEBHOOK_URLS[idx];
+    try {
+      console.log(`Sending email via Webhook fallback #${idx + 1} to ${cleanRecipient}...`);
+      const data = {
+        to: cleanRecipient,
+        subject: subject,
+        body: textBody,
+        text: textBody,
+        html: htmlContent,
+        htmlBody: htmlContent,
+        message: textBody,
+        messageHtml: htmlContent
+      };
+      const response = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify(data)
+      });
+
       const responseText = await response.text().catch(() => "");
-      console.error("Webhook fallback failed with status:", response.status, responseText);
-      return { success: false, error: `Webhook failed with status ${response.status}: ${responseText}` };
+      console.log(`Webhook #${idx + 1} response (HTTP ${response.status}):`, responseText.slice(0, 300));
+
+      if (!response.ok) {
+        lastWebhookError = `웹훅 응답 오류 (HTTP ${response.status})`;
+        continue;
+      }
+
+      const trimmed = responseText.trim();
+      if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.startsWith("<HTML")) {
+        lastWebhookError = "메일 발송 웹훅이 인증 또는 스크립트 오류 페이지(HTML)를 반환했습니다.";
+        continue;
+      }
+
+      let parsed: any = null;
+      if (trimmed) {
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          // Plain text non-HTML response; check for obvious error keywords
+          if (/error|exception|fail|quota|denied/i.test(trimmed)) {
+            lastWebhookError = `메일 웹훅 오류: ${trimmed.slice(0, 160)}`;
+            continue;
+          }
+        }
+      }
+
+      if (
+        parsed &&
+        (parsed.result === "error" ||
+          parsed.status === "error" ||
+          parsed.success === false ||
+          Boolean(parsed.error))
+      ) {
+        const errDetail = String(parsed.message || parsed.error || "알 수 없는 웹훅 오류");
+        console.error(`Webhook #${idx + 1} reported logical failure:`, errDetail);
+        if (/too many times|quota|limit/i.test(errDetail)) {
+          lastWebhookError = "일일 메일 발송 한도를 초과했습니다. 잠시 후 또는 SMTP 설정을 통해 발송해주세요.";
+        } else {
+          lastWebhookError = `메일 발송 오류: ${errDetail}`;
+        }
+        continue;
+      }
+
+      console.log(`Successfully sent via Webhook fallback #${idx + 1} to ${cleanRecipient}.`);
+      return { success: true, method: `webhook_${idx + 1}` };
+    } catch (webhookError: any) {
+      console.error(`Webhook #${idx + 1} request threw:`, webhookError);
+      lastWebhookError = webhookError?.message || String(webhookError);
     }
-  } catch (webhookError: any) {
-    console.error("Webhook fallback also failed:", webhookError);
-    return { success: false, error: `Gmail error: ${gmailError}, Webhook error: ${webhookError?.message || webhookError}` };
   }
+
+  return {
+    success: false,
+    error: lastWebhookError || (gmailError ? `Gmail 오류: ${gmailError}` : "이메일 발송에 실패했습니다."),
+  };
 }
 
 
-async function sendEmailToAll(subject, textBody, htmlBody) {
-  try {
-    const members = await getMembers();
-    let emails = members.map((m: any) => m.email).filter(Boolean);
-    
-    // 등록된 부서원 메일이 없을 경우
-    if (emails.length === 0) {
-      console.warn("No member emails found to send report.");
-      return { success: false, error: "No member emails registered." };
+async function sendEmailToAll(subject: string, textBody: string, htmlBody: string) {
+  const members = await getMembers();
+  const emails: string[] = Array.from(
+    new Set(
+      members
+        .map((m: any) => String(m?.email || "").trim())
+        .filter((e: string) => isValidEmailAddress(e))
+    )
+  );
+
+  // 등록된 부서원 메일이 없을 경우
+  if (emails.length === 0) {
+    console.warn("No member emails found to send report.");
+    throw new Error("등록된 부서원 이메일이 없습니다.");
+  }
+
+  console.log("Sending email to:", emails);
+
+  let successCount = 0;
+  let failCount = 0;
+  let lastError = "";
+
+  for (const email of emails) {
+    const result = await sendEmail(email, subject, htmlBody, textBody);
+    if (result.success) {
+      console.log("Successfully sent email to: " + email);
+      successCount++;
+    } else {
+      console.error("Failed to send email to: " + email, result.error);
+      failCount++;
+      lastError = result.error || lastError;
     }
-    
-    console.log("Sending email to:", emails);
-    
-    // Send email individually to avoid issues with comma-separated lists and to protect privacy
-    let successCount = 0;
-    let failCount = 0;
-    
-    for (const email of emails) {
-      const result = await sendEmail(email, subject, htmlBody);
-      if (result.success) {
-        console.log("Successfully sent email to: " + email);
-        successCount++;
-      } else {
-        console.error("Failed to send email to: " + email);
-        failCount++;
+  }
+
+  console.log(`Finished sending emails. Success: ${successCount}, Failed: ${failCount}`);
+  if (successCount === 0) {
+    throw new Error(lastError || "전체 부서원 이메일 발송에 실패했습니다.");
+  }
+  return { success: true, sentCount: successCount, failCount };
+}
+
+const REPORT_AI_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    reportTitle: {
+      type: Type.STRING,
+      description: "공식적이고 간결한 보고서 제목 (예: HD현대삼호 동반성장부 일일 업무 실적 및 진행 현황 보고)",
+    },
+    executiveSummary: {
+      type: Type.STRING,
+      description: "부서장/임원이 10초 안에 전체 현황을 파악할 수 있는 2~3문장의 핵심 종합 요약",
+    },
+    keyHighlights: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: "오늘 완료된 핵심 성과, 진행 중인 중점 과제, 포커스 일정 등 3~5개의 구체적인 핵심 포인트",
+    },
+    completedOverview: {
+      type: Type.STRING,
+      description: "완료된 업무들의 전반적인 성과와 의의를 정리한 1~2문장",
+    },
+    inProgressOverview: {
+      type: Type.STRING,
+      description: "현재 진행 중인 업무들의 추진 현황과 핵심 주안점을 정리한 1~2문장",
+    },
+    taskSummaries: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING, description: "입력된 task의 정확한 id" },
+          summary: {
+            type: Type.STRING,
+            description: "보고서 표의 세부내용 칸에 들어갈 간결하고 격식 있는 명사형/개조식 업무 설명 (원본 정보를 왜곡하지 않고 정돈)",
+          },
+        },
+        required: ["id", "summary"],
+      },
+      description: "입력된 각 태스크의 세부 내용을 보고서 문체로 다듬은 목록",
+    },
+    teamSummaries: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          team: { type: Type.STRING, description: "파트명 (예: 기획과, 지원과 등)" },
+          summary: { type: Type.STRING, description: "해당 파트의 완료/진행 핵심 내용 1문장 요약" },
+        },
+        required: ["team", "summary"],
+      },
+      description: "업무가 존재하는 파트별 한 줄 추진 현황 요약",
+    },
+    followUps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          item: { type: Type.STRING, description: "후속 조치·마감 임박·협조 필요 안건명" },
+          owner: {
+            type: Type.STRING,
+            description: "담당 파트와 담당자를 '과명 이름 직급' 형식으로 기재 (예: '기획과 홍길동 책임', 개인 담당자가 없으면 '기획과')",
+          },
+          action: { type: Type.STRING, description: "구체적인 조치 방안 또는 익일 추진 계획" },
+          priority: {
+            type: Type.STRING,
+            enum: ["높음", "보통", "참고"],
+            description: "우선순위 (높음/보통/참고)",
+          },
+        },
+        required: ["item", "owner", "action", "priority"],
+      },
+      description: "등록된 진행 중 업무·포커스 업무·예정 일정을 바탕으로 도출한 주요 후속 조치 및 익일 중점 추진 계획 (최대 5건)",
+    },
+    closingNote: {
+      type: Type.STRING,
+      description: "보고서 하단에 들어갈 1~2문장의 간결한 종합 의견 및 향후 당부사항",
+    },
+  },
+  required: [
+    "reportTitle",
+    "executiveSummary",
+    "keyHighlights",
+    "completedOverview",
+    "inProgressOverview",
+    "teamSummaries",
+    "followUps",
+    "closingNote",
+  ],
+};
+
+async function generateStructuredReportDraft(options: {
+  reportType: ReportType;
+  referenceDate?: string;
+  teamFilter?: string;
+  authorName?: string;
+  customContext?: string;
+  tasksInput?: any[];
+}): Promise<AIReportDraft> {
+  const nowKST = getKSTDate();
+  const todayStr = formatDate(nowKST);
+  const currentHHMM = formatKSTTimeHHMM(nowKST);
+  const reportType: ReportType = options.reportType === "weekly" ? "weekly" : "daily";
+  const referenceDate = /^\d{4}-\d{2}-\d{2}$/.test(options.referenceDate || "")
+    ? options.referenceDate!
+    : todayStr;
+  const teamFilter = options.teamFilter || "all";
+  const authorName = options.authorName?.trim() || "동반성장부 담당자";
+  const customContext = truncateForAi(options.customContext, 500);
+
+  let rawTasks: any[] = [];
+  if (Array.isArray(options.tasksInput)) {
+    rawTasks = options.tasksInput;
+  } else {
+    await getFbAuth();
+    rawTasks = await getTasks();
+  }
+
+  const validTasks = rawTasks.filter(
+    (t) =>
+      t &&
+      typeof t === "object" &&
+      typeof t.startDate === "string" &&
+      t.startDate.length >= 10 &&
+      typeof t.endDate === "string" &&
+      t.endDate.length >= 10
+  );
+
+  // Filter by team scope if requested
+  const teamScopedTasks =
+    teamFilter === "all"
+      ? validTasks
+      : validTasks.filter((t) => t.teamId === teamFilter);
+
+  const periodEndDate =
+    reportType === "weekly" ? addDaysToDateStr(referenceDate, 6) : referenceDate;
+  const upcomingStartDate = addDaysToDateStr(periodEndDate, 1);
+  const upcomingEndDate = addDaysToDateStr(
+    periodEndDate,
+    reportType === "weekly" ? 7 : 3
+  );
+
+  // Determine target tasks for the report period
+  const targetTasksRaw = teamScopedTasks.filter((t) => {
+    if (reportType === "daily") {
+      return (
+        (t.startDate <= referenceDate && t.endDate >= referenceDate) ||
+        (t.status === "completed" &&
+          (t.endDate === referenceDate || t.startDate === referenceDate))
+      );
+    }
+    // Weekly: overlaps [referenceDate, periodEndDate]
+    return t.startDate <= periodEndDate && t.endDate >= referenceDate;
+  });
+
+  // Determine upcoming / next-day tasks (not already in targetTasksRaw)
+  const targetIds = new Set(targetTasksRaw.map((t) => t.id));
+  const upcomingTasksRaw = teamScopedTasks
+    .filter(
+      (t) =>
+        !targetIds.has(t.id) &&
+        t.startDate >= upcomingStartDate &&
+        t.startDate <= upcomingEndDate
+    )
+    .sort((a, b) =>
+      `${a.startDate} ${a.startTime || ""}`.localeCompare(
+        `${b.startDate} ${b.startTime || ""}`
+      )
+    )
+    .slice(0, 8);
+
+  const toReportItem = (t: any, forceTodo = false): ReportTaskItem => {
+    const effectiveTime = referenceDate === todayStr ? currentHHMM : undefined;
+    const status = forceTodo
+      ? "todo"
+      : resolveTaskStatus(t, referenceDate, effectiveTime);
+    return {
+      id: String(t.id || ""),
+      teamId: String(t.teamId || ""),
+      teamName: getTeamNameById(t.teamId),
+      title: String(t.title || "(제목 없음)").trim(),
+      assignee: String(t.assignee || "-").trim() || "-",
+      startDate: String(t.startDate || ""),
+      endDate: String(t.endDate || ""),
+      startTime: String(t.startTime || ""),
+      endTime: String(t.endTime || ""),
+      location: String(t.location || "").trim(),
+      description: String(t.description || "").trim(),
+      isFocus: Boolean(t.isFocus),
+      status,
+      typeLabel: getTaskTypeLabel(t.type),
+    };
+  };
+
+  const targetItems = targetTasksRaw
+    .map((t) => toReportItem(t))
+    .sort((a, b) => {
+      if (a.isFocus !== b.isFocus) return a.isFocus ? -1 : 1;
+      if (a.teamName !== b.teamName) return a.teamName.localeCompare(b.teamName, "ko");
+      return `${a.startDate} ${a.startTime}`.localeCompare(`${b.startDate} ${b.startTime}`);
+    });
+
+  const completedTasks = targetItems.filter((t) => t.status === "completed");
+  const inProgressTasks = targetItems.filter((t) => t.status === "in_progress");
+  const todoInPeriod = targetItems.filter((t) => t.status === "todo");
+  const upcomingTasks = [
+    ...todoInPeriod,
+    ...upcomingTasksRaw.map((t) => toReportItem(t, true)),
+  ];
+
+  // For daily reports, any task scheduled today still in 'todo' belongs to upcoming/planned or inProgress count
+  const totalCount = targetItems.length;
+  const completedCount = completedTasks.length;
+  const inProgressCount = inProgressTasks.length;
+  const todoCount = todoInPeriod.length;
+  const focusCount = targetItems.filter((t) => t.isFocus).length;
+  const completionRate =
+    totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  const scopeLabel =
+    teamFilter === "all" ? "동반성장부 전체" : `동반성장부 ${getTeamNameById(teamFilter)}`;
+  const periodLabel =
+    reportType === "weekly"
+      ? `${referenceDate} ~ ${periodEndDate}`
+      : `${referenceDate} (당일)`;
+  const docPrefix = reportType === "weekly" ? "WR" : "DR";
+  const docNumber = `HSHI-DB-${docPrefix}-${referenceDate.replace(/-/g, "")}`;
+
+  // Group counts per team deterministically
+  const teamCountMap = new Map<string, { completed: number; inProgress: number }>();
+  for (const item of targetItems) {
+    const entry = teamCountMap.get(item.teamName) || { completed: 0, inProgress: 0 };
+    if (item.status === "completed") entry.completed += 1;
+    else entry.inProgress += 1;
+    teamCountMap.set(item.teamName, entry);
+  }
+
+  const MAX_AI_TASKS_PER_GROUP = 30;
+  const formatTaskForAi = (t: ReportTaskItem) => ({
+    id: t.id,
+    team: t.teamName,
+    assignee: t.assignee,
+    title: truncateForAi(t.title, 120),
+    schedule: `${t.startDate}~${t.endDate} ${t.startTime}~${t.endTime}`.trim(),
+    location: truncateForAi(t.location, 60),
+    isFocus: t.isFocus,
+    description: truncateForAi(t.description, 220),
+  });
+
+  const aiPayload = {
+    reportType: reportType === "weekly" ? "주간 업무 보고서" : "일일 업무 보고서",
+    referenceDate,
+    periodLabel,
+    scopeLabel,
+    customContext: customContext === "-" ? "없음" : customContext,
+    metrics: {
+      total: totalCount,
+      completed: completedCount,
+      inProgress: inProgressCount,
+      todoInPeriod: todoCount,
+      focus: focusCount,
+      completionRate: `${completionRate}%`,
+    },
+    completedTasks: completedTasks.slice(0, MAX_AI_TASKS_PER_GROUP).map(formatTaskForAi),
+    inProgressTasks: inProgressTasks.slice(0, MAX_AI_TASKS_PER_GROUP).map(formatTaskForAi),
+    upcomingTasks: upcomingTasks.slice(0, 10).map(formatTaskForAi),
+  };
+
+  console.log(
+    `[AI Report] Generating ${reportType} report for ${referenceDate} (${scopeLabel}): input=${rawTasks.length}, completed=${completedCount}, inProgress=${inProgressCount}, upcoming=${upcomingTasks.length}`
+  );
+
+  const systemInstruction = `당신은 HD현대삼호 동반성장부의 수석 기획·보고 담당 AI입니다.
+실제 캘린더에 등록된 태스크 데이터(완료 업무, 진행 중인 업무, 예정 일정)만을 근거로, 임원 및 부서장에게 즉시 보고할 수 있는 완성도 높은 공식 업무 보고서 초안을 JSON으로 작성합니다.
+
+작성 원칙:
+1. 사실 기반 엄수: 입력 데이터에 없는 업무, 수치, 담당자를 절대 창작하거나 과장하지 마십시오.
+2. 명확한 구분: '완료된 업무(실적)'와 '진행 중인 업무(추진 현황)'를 분명하게 구분해 서술하십시오.
+3. 간결하고 품격 있는 보고서 문체: 대기업 공식 보고서에 걸맞은 간결한 개조식/명사형 종결(~완료, ~추진 중, ~예정)과 객관적 서술체를 사용하십시오.
+4. 빈 구간 처리: 완료 업무나 진행 중 업무가 0건인 경우 억지로 지어내지 말고, 현재 등록된 업무 기준 현황을 담백하게 기술하십시오.
+5. taskSummaries에는 입력된 completedTasks, inProgressTasks, upcomingTasks의 id에 대해 원문 메모(description)를 정돈한 간결한 1줄 설명을 제공하십시오. 메모가 '-'이면 제목과 일정/장소 정보를 바탕으로 1줄 이내로 정리하되 없는 사실은 넣지 마십시오.
+6. 추가 강조 사항(customContext)이 제공된 경우 종합 요약 또는 후속 조치에 자연스럽게 반영하십시오.`;
+
+  const userPrompt = `다음 HD현대삼호 동반성장부 업무 데이터를 바탕으로 공식 ${
+    reportType === "weekly" ? "주간" : "일일"
+  } 업무 보고서 초안을 작성해 주십시오.\n\n[업무 데이터]\n${JSON.stringify(
+    aiPayload
+  )}`;
+
+  const { text: aiResponseText } = await generateContentWithRetry({
+    model: "gemini-4-hydrogen",
+    contents: userPrompt,
+    config: {
+      systemInstruction,
+      responseMimeType: "application/json",
+      responseSchema: REPORT_AI_SCHEMA,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    },
+  });
+
+  const strippedText = (aiResponseText || "{}")
+    .replace(/^\s*```(?:json)?/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+
+  const firstBrace = strippedText.indexOf("{");
+  const lastBrace = strippedText.lastIndexOf("}");
+  const rawJsonText =
+    firstBrace !== -1 && lastBrace > firstBrace
+      ? strippedText.slice(firstBrace, lastBrace + 1)
+      : strippedText;
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch (parseErr) {
+    console.error("Failed to parse Gemini JSON response:", rawJsonText.slice(0, 600));
+    throw new Error("AI 보고서 응답 형식을 해석하는 중 오류가 발생했습니다. 다시 시도해주세요.");
+  }
+
+  // Merge AI polished task summaries back into deterministic task arrays (guarantees 0 dropped tasks)
+  const summaryMap = new Map<string, string>();
+  if (Array.isArray(parsed.taskSummaries)) {
+    for (const ts of parsed.taskSummaries) {
+      if (ts?.id && typeof ts?.summary === "string") {
+        summaryMap.set(String(ts.id), ts.summary.trim());
       }
     }
-    
-    console.log(`Finished sending emails. Success: ${successCount}, Failed: ${failCount}`);
-  } catch (error) {
-    console.error("Error in sendEmailToAll:", error);
   }
+
+  const enrichTasks = (list: ReportTaskItem[]) =>
+    list.map((t) => ({
+      ...t,
+      aiSummary: summaryMap.get(t.id) || t.description || "-",
+    }));
+
+  const aiTeamSummaryMap = new Map<string, string>();
+  if (Array.isArray(parsed.teamSummaries)) {
+    for (const ts of parsed.teamSummaries) {
+      if (ts?.team && typeof ts?.summary === "string") {
+        aiTeamSummaryMap.set(String(ts.team).trim(), ts.summary.trim());
+      }
+    }
+  }
+
+  const teamSummaries = Array.from(teamCountMap.entries()).map(([team, counts]) => ({
+    team,
+    completedCount: counts.completed,
+    inProgressCount: counts.inProgress,
+    summary:
+      aiTeamSummaryMap.get(team) ||
+      `완료 ${counts.completed}건, 진행 중 ${counts.inProgress}건 정상 추진 중`,
+  }));
+
+  const followUps = Array.isArray(parsed.followUps)
+    ? parsed.followUps
+        .filter((f: any) => f && f.item && f.action)
+        .slice(0, 6)
+        .map((f: any) => ({
+          item: String(f.item).trim(),
+          owner: String(f.owner || "-").trim(),
+          action: String(f.action).trim(),
+          priority: (["높음", "보통", "참고"].includes(f.priority)
+            ? f.priority
+            : "보통") as "높음" | "보통" | "참고",
+        }))
+    : [];
+
+  const defaultTitle =
+    reportType === "weekly"
+      ? "HD현대삼호 동반성장부 주간 업무 현황 및 계획 보고"
+      : "HD현대삼호 동반성장부 일일 업무 실적 및 진행 현황 보고";
+
+  return {
+    reportType,
+    docNumber,
+    reportTitle:
+      typeof parsed.reportTitle === "string" && parsed.reportTitle.trim()
+        ? parsed.reportTitle.trim()
+        : defaultTitle,
+    periodLabel,
+    referenceDate,
+    departmentName: "동반성장부",
+    authorName,
+    scopeLabel,
+    generatedAt: formatKSTDateTime(nowKST),
+    metrics: {
+      total: totalCount,
+      completed: completedCount,
+      inProgress: inProgressCount,
+      todo: todoCount,
+      focus: focusCount,
+      completionRate,
+    },
+    executiveSummary:
+      typeof parsed.executiveSummary === "string" && parsed.executiveSummary.trim()
+        ? parsed.executiveSummary.trim()
+        : `${periodLabel} 기준 총 ${totalCount}건의 업무 중 ${completedCount}건이 완료되었으며, ${inProgressCount}건이 정상 진행 중입니다.`,
+    keyHighlights: Array.isArray(parsed.keyHighlights)
+      ? parsed.keyHighlights.map((h: any) => String(h).trim()).filter(Boolean)
+      : [],
+    completedOverview:
+      typeof parsed.completedOverview === "string" ? parsed.completedOverview.trim() : "",
+    inProgressOverview:
+      typeof parsed.inProgressOverview === "string" ? parsed.inProgressOverview.trim() : "",
+    completedTasks: enrichTasks(completedTasks),
+    inProgressTasks: enrichTasks(inProgressTasks),
+    upcomingTasks: enrichTasks(upcomingTasks),
+    teamSummaries,
+    followUps,
+    closingNote:
+      typeof parsed.closingNote === "string" ? parsed.closingNote.trim() : "",
+  };
 }
 
 async function generateWeeklyReport() {
   console.log("Generating Weekly Report...");
   try {
-    await getFbAuth();
-    const tasks = await getTasks();
-    const today = getKSTDate();
-    const nextWeek = getKSTDate();
-    nextWeek.setDate(today.getDate() + 7);
-    
-    const todayStr = formatDate(today);
-    const nextWeekStr = formatDate(nextWeek);
-    
-    const weekTasks = tasks.filter(t => 
-      (t.startDate >= todayStr && t.startDate <= nextWeekStr) || 
-      (t.endDate >= todayStr && t.endDate <= nextWeekStr) ||
-      (t.startDate <= todayStr && t.endDate >= nextWeekStr)
-    );
-    
-    const stats = {
-      totalTasks: weekTasks.length,
-      focusTasks: weekTasks.filter(t => t.isFocus).length,
-      tasksData: weekTasks.map(t => {
-        let teamName = "알수없음";
-        if (t.teamId === 't_notice') teamName = "부서공지";
-        else if (t.teamId === 't5') teamName = "담당임원";
-        else if (t.teamId === 't1') teamName = "기획과";
-        else if (t.teamId === 't2') teamName = "지원과";
-        else if (t.teamId === 't3') teamName = "인력지원과";
-        else if (t.teamId === 't4') teamName = "협력과";
-        return {
-          team: teamName,
-          title: t.title,
-          assignee: t.assignee ? t.assignee.trim() : "-",
-          date: `${t.startDate}~${t.endDate}`,
-          time: `${t.startTime}~${t.endTime}`,
-          status: t.startDate <= todayStr ? "진행중" : "진행예정",
-          isFocus: t.isFocus,
-          description: t.description ? t.description.trim() : "-"
-        };
-      })
-    };
-
-    const prompt = `[System Persona]
-당신은 HD현대삼호 동반성장부의 업무 공유 및 보고서 작성 AI입니다. 팀원들이 캘린더에 등록한 주간 업무 데이터(일정 제목 및 세부 내용)를 바탕으로, 팀장 및 부서원들이 주간 주요 현황과 세부 계획을 한눈에 직관적으로 파악할 수 있는 최고 수준의 HTML 주간 보고서를 작성하십시오.
-
-[Mail & Title Rule (필수 적용)]
-- 메일 제목: [동반성장부] 주간 업무 현황 및 계획 보고 (${todayStr} ~ ${nextWeekStr})
-- HTML 문서 최상단(<h1>) 제목: HD현대삼호 동반성장부 주간 업무 현황 및 계획
-
-[Data Processing Rule]
-1. 기준 일시: ${todayStr} ~ ${nextWeekStr} (이번 주 월~금)
-2. [중요] 제공된 입력 데이터(tasksData)는 이미 이번 주에 해당하는 데이터로 필터링되어 전달됩니다. 임의로 데이터를 다시 필터링하거나 삭제하지 마십시오.
-3. [중요] 제공된 입력 데이터(tasksData)에 있는 모든 업무(Task)를 누락 없이 상세 표에 포함하십시오.
-4. [필수] 캘린더의 **'일정/업무 제목'**과 **'세부 내용(메모/설명)'**을 분리하여 상세 표의 각 칼럼에 명확히 기재하십시오. (세부 내용이 없는 경우 '-' 처리)
-
-[입력 데이터]
-${JSON.stringify(stats, null, 2)}
-
-[Report Content Rule]
-1. [📌 이번 주 주요 업무 요약]
-   - 과도한 전략 분석(시너지, 크리티컬 패스 등)은 배제하고, **'이번 주 주요 마감 건(D-Day)', '주요 회의/보고/행사/현장 점검'** 등 부서 전체가 알아야 할 핵심 내용만 2~3줄로 간결하게 요약하십시오.
-2. [📋 파트별 주간 상세 업무 현황 표]
-   - 캘린더 등록 업무를 파트별/일자별로 정리하여 상세 표를 구성하십시오.
-
-[Design & HTML Exact Rule (제시된 템플릿 스타일 100% 준수)]
-1. Font Stack & Base Style:
-   - HD현대 폰트 굵기(Weight)별 적용 규칙 (HTML 요소 인라인 스타일 작성 시 아래 폰트명 규칙을 반드시 따르십시오):
-     * 본문/얇은 텍스트 (font-weight: 400): font-family: 'HD Light', 'HDLight', 'HD현대', 'Pretendard', sans-serif;
-     * 중간 텍스트 (font-weight: 500): font-family: 'HD Medium', 'HDMedium', 'HD현대', 'Pretendard', sans-serif;
-     * 제목/강조 텍스트 (font-weight: 700~800): font-family: 'HD Bold', 'HDBold', 'HD현대', 'Pretendard', sans-serif;
-   - -webkit-font-smoothing: antialiased; line-height: 1.6; color: #1e293b;
-2. Card Container:
-   - max-width: 860px; margin: 0 auto; padding: 36px 32px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
-3. Header Section:
-   - 상단 브랜드 라인: <span style="font-family: 'HD Bold', 'HDBold', sans-serif; font-size: 11px; font-weight: 700; color: #0284c7; letter-spacing: 1px; text-transform: uppercase; display: block; margin-bottom: 4px;">HD HYUNDAI SAMHO</span>
-   - 메인 타이틀(<h1>): font-family: 'HD Bold', 'HDBold', sans-serif; font-size: 22px; color: #0a2540; font-weight: 800; letter-spacing: -0.6px; line-height: 1.3; margin: 0;
-   - 우측 날짜 뱃지: <span style="font-family: 'HD Medium', 'HDMedium', sans-serif; background-color: #f1f5f9; padding: 6px 12px; border-radius: 20px; border: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 500;">📅 ${todayStr} ~ ${nextWeekStr}</span>
-4. Summary Box (📌 이번 주 주요 업무 요약):
-   - Box: background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #0a2540; padding: 18px 20px; margin-bottom: 28px; border-radius: 6px;
-   - Header: font-size: 14px; font-weight: 700; color: #0a2540; margin-bottom: 10px; letter-spacing: -0.3px;
-   - Bullet List: margin: 0; padding-left: 18px; font-size: 13.5px; color: #334155; line-height: 1.7; letter-spacing: -0.2px;
-5. Table Exact Alignment & Style (📋 파트별 주간 상세 업무 현황):
-   - Section Title: font-size: 14px; font-weight: 700; color: #0a2540; margin-bottom: 12px; letter-spacing: -0.3px;
-   - Table Style: width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 4px; overflow: hidden;
-   - Column Widths: 구분(13%), 담당자(11%), 상태(11%), 업무명(27%), 상세내용(38%)
-   - Table Header (th): background-color: #0a2540; color: #ffffff; border: 1px solid #0a2540; vertical-align: middle; font-weight: 700; letter-spacing: -0.3px; (구분/담당자/상태: padding 12px 8px, text-align center | 업무명/상세내용: padding 12px 14px, text-align left)
-   - Table Row (tr & td):
-     * 모든 td 필수 공통: border: 1px solid #e2e8f0; vertical-align: middle;
-     * 짝수 행 Zebra 패턴: background-color: #f8fafc; (홀수 행: #ffffff)
-     * [구분]: text-align: center; color: #334155; font-weight: 500; padding: 12px 8px;
-     * [담당자]: text-align: center; color: #0f172a; font-weight: 700; padding: 12px 8px;
-     * [상태]: text-align: center; padding: 12px 8px;
-       - 완료 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #065f46; background-color: #d1fae5; border-radius: 12px; letter-spacing: -0.2px;">완료</span>
-       - 진행중 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #1e40af; background-color: #dbeafe; border-radius: 12px; letter-spacing: -0.2px;">진행중</span>
-       - 예정 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #475569; background-color: #e2e8f0; border-radius: 12px; letter-spacing: -0.2px;">예정</span>
-     * [업무명]: text-align: left; font-weight: 700; color: #0f172a; letter-spacing: -0.3px; line-height: 1.4; padding: 12px 14px;
-     * [상세내용]: text-align: left; color: #475569; letter-spacing: -0.2px; line-height: 1.5; padding: 12px 14px;
-6. Footer Section:
-   - margin-top: 24px; padding-top: 12px; border-top: 1px solid #f1f5f9; font-size: 11.5px; color: #94a3b8; text-align: right; letter-spacing: -0.2px;
-   - 문구: "본 보고서는 HD현대삼호 동반성장부 업무 관리 시스템에서 자동 생성되었습니다."
-7. 이메일 호환성:
-   - <style> 태그 없이 모든 HTML 요소에 style="..." 인라인 스타일(inline style)을 100% 명시하십시오.
-8. 마크다운(\`\`\`html 등) 없이 순수 HTML 코드만 반환하십시오. 최상위 <div>로 시작해도 됩니다.`;
-
-    if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set.");
-    
-    const response = await generateContentWithRetry({
-      model: "gemini-2.5-flash",
-      contents: prompt
+    const draft = await generateStructuredReportDraft({
+      reportType: "weekly",
+      authorName: "자동 보고 시스템",
     });
-
-    let htmlContent = response.text.replace(/^\s*\`\`\`(?:html)?/mi, '').replace(/\`\`\`\s*$/m, '').trim();
-
-    htmlContent += `
-      <div style="margin-top: 40px; margin-bottom: 20px; text-align: center;">
-        <a href="https://dongban-board.onrender.com" style="display: inline-block; padding: 14px 28px; background-color: #008C45; color: #ffffff; text-decoration: none; font-weight: bold; border-radius: 8px; font-size: 16px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
-          동반성장부 통합 업무 워크스페이스 바로 가기
-        </a>
-      </div>
-    `;
-
-    await sendEmailToAll(`[동반성장부] 주간 업무 현황 및 계획 보고 (${todayStr} ~ ${nextWeekStr})`, "", htmlContent);
+    const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
+    await sendEmailToAll(
+      `[동반성장부] 주간 업무 현황 및 계획 보고 (${draft.periodLabel})`,
+      buildExecutiveReportPlainText(draft),
+      htmlContent
+    );
+    return { draft, html: htmlContent };
   } catch (error) {
     console.error("Error in generateWeeklyReport:", error);
     throw error;
@@ -436,116 +926,17 @@ ${JSON.stringify(stats, null, 2)}
 async function generateDailyReport() {
   console.log("Generating Daily Report...");
   try {
-    await getFbAuth();
-    const tasks = await getTasks();
-    const today = getKSTDate();
-    
-    const todayStr = formatDate(today);
-    
-    const todayTasks = tasks.filter(t => t.startDate <= todayStr && t.endDate >= todayStr);
-    
-    const stats = {
-      totalTasks: todayTasks.length,
-      focusTasks: todayTasks.filter(t => t.isFocus).length,
-      tasksData: todayTasks.map(t => {
-        let teamName = "알수없음";
-        if (t.teamId === 't_notice') teamName = "부서공지";
-        else if (t.teamId === 't5') teamName = "담당임원";
-        else if (t.teamId === 't1') teamName = "기획과";
-        else if (t.teamId === 't2') teamName = "지원과";
-        else if (t.teamId === 't3') teamName = "인력지원과";
-        else if (t.teamId === 't4') teamName = "협력과";
-        return {
-          team: teamName,
-          title: t.title,
-          assignee: t.assignee ? t.assignee.trim() : "-",
-          status: "진행완료",
-          isFocus: t.isFocus,
-          description: t.description ? t.description.trim() : "-"
-        };
-      })
-    };
-
-    const prompt = `[System Persona]
-당신은 HD현대삼호 동반성장부의 일일 업무 공유 및 보고서 작성 AI입니다. 팀원들이 캘린더에 등록한 당일 업무 데이터(일정 제목 및 세부 내용)를 바탕으로, 팀장 및 팀원들이 오늘의 업무 실적과 진행 현황을 직관적으로 파악할 수 있는 최고 수준의 HTML 일일 보고서를 작성하십시오.
-
-[Mail & Title Rule (필수 적용)]
-- 메일 제목: [동반성장부] 일일 업무 실적 보고 (${todayStr})
-- HTML 문서 최상단(<h1>) 제목: HD현대삼호 동반성장부 일일 업무 실적 보고
-
-[Data Processing Rule]
-1. 기준 일시: ${todayStr} (당일)
-2. [중요] 제공된 입력 데이터(tasksData)는 이미 오늘 날짜에 해당하는 당일 업무로 필터링되어 전달됩니다. 임의로 데이터를 다시 필터링하거나 삭제하지 마십시오.
-3. [중요] 제공된 입력 데이터(tasksData)에 있는 모든 당일 업무(Task)를 누락 없이 상세 실적 표에 모두 포함하여 작성하십시오.
-4. [필수] 캘린더의 **'일정/업무 제목'**과 **'세부 내용(메모/설명)'**을 분리하여 상세 표의 각 칼럼에 명확히 기재하십시오. (세부 내용이 없는 경우 '-' 처리)
-
-[입력 데이터]
-${JSON.stringify(stats, null, 2)}
-
-[Report Content Rule]
-1. [📌 당일 주요 업무 요약]
-   - 과도한 기여도/리스크 분석은 배제하고, **오늘 완료된 핵심 실적 및 진행 중인 중요 업무**를 2~3줄 내외로 간결하게 요약하십시오.
-2. [📋 당일 상세 실적 현황 표]
-   - 팀원별 당일 수행 업무와 세부 내용을 상세 표에 정돈하여 작성하십시오.
-
-[Design & HTML Exact Rule (제시된 템플릿 스타일 100% 준수)]
-1. Font Stack & Base Style:
-   - HD현대 폰트 굵기(Weight)별 적용 규칙 (HTML 요소 인라인 스타일 작성 시 아래 폰트명 규칙을 반드시 따르십시오):
-     * 본문/얇은 텍스트 (font-weight: 400): font-family: 'HD Light', 'HDLight', 'HD현대', 'Pretendard', sans-serif;
-     * 중간 텍스트 (font-weight: 500): font-family: 'HD Medium', 'HDMedium', 'HD현대', 'Pretendard', sans-serif;
-     * 제목/강조 텍스트 (font-weight: 700~800): font-family: 'HD Bold', 'HDBold', 'HD현대', 'Pretendard', sans-serif;
-   - -webkit-font-smoothing: antialiased; line-height: 1.6; color: #1e293b;
-2. Card Container:
-   - max-width: 860px; margin: 0 auto; padding: 36px 32px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
-3. Header Section:
-   - 상단 브랜드 라인: <span style="font-family: 'HD Bold', 'HDBold', sans-serif; font-size: 11px; font-weight: 700; color: #0284c7; letter-spacing: 1px; text-transform: uppercase; display: block; margin-bottom: 4px;">HD HYUNDAI SAMHO</span>
-   - 메인 타이틀(<h1>): font-family: 'HD Bold', 'HDBold', sans-serif; font-size: 22px; color: #0a2540; font-weight: 800; letter-spacing: -0.6px; line-height: 1.3; margin: 0;
-   - 우측 날짜 뱃지: <span style="font-family: 'HD Medium', 'HDMedium', sans-serif; background-color: #f1f5f9; padding: 6px 12px; border-radius: 20px; border: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 500;">📅 ${todayStr}</span>
-4. Summary Box (📌 당일 주요 업무 요약):
-   - Box: background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #0a2540; padding: 18px 20px; margin-bottom: 28px; border-radius: 6px;
-   - Header: font-size: 14px; font-weight: 700; color: #0a2540; margin-bottom: 10px; letter-spacing: -0.3px;
-   - Bullet List: margin: 0; padding-left: 18px; font-size: 13.5px; color: #334155; line-height: 1.7; letter-spacing: -0.2px;
-5. Table Exact Alignment & Style (📋 당일 상세 실적 현황):
-   - Section Title: font-size: 14px; font-weight: 700; color: #0a2540; margin-bottom: 12px; letter-spacing: -0.3px;
-   - Table Style: width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 4px; overflow: hidden;
-   - Column Widths: 구분(13%), 담당자(11%), 상태(11%), 업무명(27%), 상세내용(38%)
-   - Table Header (th): background-color: #0a2540; color: #ffffff; border: 1px solid #0a2540; vertical-align: middle; font-weight: 700; letter-spacing: -0.3px; (구분/담당자/상태: padding 12px 8px, text-align center | 업무명/상세내용: padding 12px 14px, text-align left)
-   - Table Row (tr & td):
-     * 모든 td 필수 공통: border: 1px solid #e2e8f0; vertical-align: middle;
-     * 짝수 행 Zebra 패턴: background-color: #f8fafc; (홀수 행: #ffffff)
-     * [구분]: text-align: center; color: #334155; font-weight: 500; padding: 12px 8px;
-     * [담당자]: text-align: center; color: #0f172a; font-weight: 700; padding: 12px 8px;
-     * [상태]: text-align: center; padding: 12px 8px;
-       - 완료 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #065f46; background-color: #d1fae5; border-radius: 12px; letter-spacing: -0.2px;">완료</span>
-       - 진행중 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #1e40af; background-color: #dbeafe; border-radius: 12px; letter-spacing: -0.2px;">진행중</span>
-       - 예정 뱃지: <span style="display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; color: #475569; background-color: #e2e8f0; border-radius: 12px; letter-spacing: -0.2px;">예정</span>
-     * [업무명]: text-align: left; font-weight: 700; color: #0f172a; letter-spacing: -0.3px; line-height: 1.4; padding: 12px 14px;
-     * [상세내용]: text-align: left; color: #475569; letter-spacing: -0.2px; line-height: 1.5; padding: 12px 14px;
-6. Footer Section:
-   - margin-top: 24px; padding-top: 12px; border-top: 1px solid #f1f5f9; font-size: 11.5px; color: #94a3b8; text-align: right; letter-spacing: -0.2px;
-   - 문구: "본 보고서는 HD현대삼호 동반성장부 업무 관리 시스템에서 자동 생성되었습니다."
-7. 이메일 호환성:
-   - <style> 태그 없이 모든 HTML 요소에 style="..." 인라인 스타일(inline style)을 100% 명시하십시오.
-8. 마크다운(\`\`\`html 등) 없이 순수 HTML 코드만 반환하십시오. 최상위 <div>로 시작해도 됩니다.`;
-
-    if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set.");
-    
-    const response = await generateContentWithRetry({
-      model: "gemini-2.5-flash",
-      contents: prompt
+    const draft = await generateStructuredReportDraft({
+      reportType: "daily",
+      authorName: "자동 보고 시스템",
     });
-
-    let htmlContent = response.text.replace(/^\s*\`\`\`(?:html)?/mi, '').replace(/\`\`\`\s*$/m, '').trim();
-
-    htmlContent += `
-      <div style="margin-top: 40px; margin-bottom: 20px; text-align: center;">
-        <a href="https://dongban-board.onrender.com" style="display: inline-block; padding: 14px 28px; background-color: #008C45; color: #ffffff; text-decoration: none; font-weight: bold; border-radius: 8px; font-size: 16px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
-          동반성장부 통합 업무 워크스페이스 바로 가기
-        </a>
-      </div>
-    `;
-
-    await sendEmailToAll(`[동반성장부] 일일 업무 실적 보고 (${todayStr})`, "", htmlContent);
+    const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
+    await sendEmailToAll(
+      `[동반성장부] 일일 업무 실적 및 진행 현황 보고 (${draft.referenceDate})`,
+      buildExecutiveReportPlainText(draft),
+      htmlContent
+    );
+    return { draft, html: htmlContent };
   } catch (error) {
     console.error("Error in generateDailyReport:", error);
     throw error;
@@ -599,7 +990,24 @@ cron.schedule('50 16 * * 1-5', () => {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "10mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+
+  // Return structured JSON errors for body-parser failures (e.g. 413 Payload Too Large or malformed JSON)
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err?.type === "entity.too.large" || err?.status === 413) {
+      return res.status(413).json({
+        error: "요청 데이터 용량이 너무 큽니다. 기간이나 대상 파트를 좁혀 다시 시도해주세요.",
+      });
+    }
+    if (err instanceof SyntaxError && (err as any)?.status === 400 && "body" in err) {
+      return res.status(400).json({
+        error: "요청 본문 JSON 형식이 올바르지 않습니다.",
+      });
+    }
+    return next(err);
+  });
+
   const PORT = 3000;
 
   app.get("/api/memory-images", (req, res) => {
@@ -667,23 +1075,134 @@ async function startServer() {
     }
   });
 
-  app.post("/api/reports/weekly", async (req, res) => {
+  app.post("/api/reports/draft", async (req, res) => {
     try {
-      await generateWeeklyReport();
-      res.json({ message: "Weekly report generated." });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: String(e) });
+      const { reportType, referenceDate, teamFilter, authorName, customContext, tasks } = req.body || {};
+      const draft = await generateStructuredReportDraft({
+        reportType: reportType === "weekly" ? "weekly" : "daily",
+        referenceDate,
+        teamFilter,
+        authorName,
+        customContext,
+        tasksInput: Array.isArray(tasks) ? tasks : undefined,
+      });
+      const html = buildExecutiveReportHtml(draft, { includeCta: false });
+      const plainText = buildExecutiveReportPlainText(draft);
+      res.json({ success: true, draft, html, plainText });
+    } catch (e: any) {
+      console.error("Error in /api/reports/draft:", e);
+      res.status(500).json({ error: e?.message || String(e) });
     }
   });
 
-  
+  app.post("/api/reports/send", async (req, res) => {
+    try {
+      const { recipients, subject, html, plainText } = req.body || {};
+      if (!subject || !html) {
+        return res.status(400).json({ error: "제목과 보고서 내용이 필요합니다." });
+      }
+
+      let targetList: string[] = [];
+
+      if (recipients === "all") {
+        await getFbAuth();
+        const members = await getMembers();
+        targetList = Array.from(
+          new Set(
+            members
+              .map((m: any) => String(m?.email || "").trim())
+              .filter(Boolean)
+          )
+        );
+        if (targetList.length === 0) {
+          return res.status(400).json({ error: "등록된 부서원 이메일이 없습니다." });
+        }
+      } else if (Array.isArray(recipients)) {
+        targetList = Array.from(
+          new Set(
+            recipients
+              .flatMap((r: any) => String(r || "").split(/[,;\s]+/))
+              .map((s: string) => s.trim())
+              .filter(Boolean)
+          )
+        );
+      } else if (typeof recipients === "string" && recipients.trim()) {
+        targetList = Array.from(
+          new Set(
+            recipients
+              .split(/[,;\s]+/)
+              .map((s: string) => s.trim())
+              .filter(Boolean)
+          )
+        );
+      }
+
+      if (targetList.length === 0) {
+        return res.status(400).json({ error: "수신자 이메일을 선택하거나 입력해주세요." });
+      }
+
+      const invalidEmails = targetList.filter((e) => !isValidEmailAddress(e));
+      if (invalidEmails.length > 0) {
+        return res.status(400).json({
+          error: `이메일 형식이 올바르지 않습니다: ${invalidEmails.join(", ")}`,
+        });
+      }
+
+      const sentTo: string[] = [];
+      const failedTo: { email: string; error: string }[] = [];
+      const methods = new Set<string>();
+
+      for (const email of targetList) {
+        const result = await sendEmail(email, subject, html, plainText);
+        if (result.success) {
+          sentTo.push(email);
+          if (result.method) methods.add(result.method);
+        } else {
+          failedTo.push({ email, error: result.error || "발송 실패" });
+        }
+      }
+
+      if (sentTo.length === 0) {
+        return res.status(500).json({
+          success: false,
+          sentCount: 0,
+          failCount: failedTo.length,
+          failedTo,
+          error: failedTo[0]?.error || "이메일 발송에 실패했습니다.",
+        });
+      }
+
+      res.json({
+        success: true,
+        sentCount: sentTo.length,
+        failCount: failedTo.length,
+        sentTo,
+        failedTo,
+        methods: Array.from(methods),
+      });
+    } catch (e: any) {
+      console.error("Error in /api/reports/send:", e);
+      res.status(500).json({ error: e?.message || String(e) });
+    }
+  });
+
+  app.post("/api/reports/weekly", async (req, res) => {
+    try {
+      const result = await generateWeeklyReport();
+      res.json({ message: "Weekly report generated.", draft: result.draft });
+    } catch (e: any) {
+      console.error(e);
+      res.status(500).json({ error: e?.message || String(e) });
+    }
+  });
+
   app.post("/api/reports/daily", async (req, res) => {
     try {
-      await generateDailyReport();
-      res.json({ message: "Daily report generated." });
-    } catch (e) {
-      res.status(500).json({ error: String(e) });
+      const result = await generateDailyReport();
+      res.json({ message: "Daily report generated.", draft: result.draft });
+    } catch (e: any) {
+      console.error(e);
+      res.status(500).json({ error: e?.message || String(e) });
     }
   });
 

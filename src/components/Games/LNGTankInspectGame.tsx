@@ -1,27 +1,40 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Play, RotateCcw, Volume2, VolumeX, Scan, Zap, AlertTriangle, ShieldCheck, Award, Radio } from "lucide-react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import {
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Scan,
+  Zap,
+  Award,
+  Radio,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
 
 interface LNGTankInspectGameProps {
   onFinish: (score: number) => void;
 }
 
 type DefectType = "crack" | "pore" | "leak";
+type FreqType = 120 | 240 | 480;
 
 interface ActiveDefect {
   id: number;
   x: number;
   y: number;
   type: DefectType;
-  requiredFreq: 120 | 240 | 480; // kHz
+  requiredFreq: FreqType;
   radius: number;
   spawnTime: number;
-  maxLifetime: number; // seconds before breach
+  maxLifetime: number;
   currentLife: number;
-  cleared: boolean;
   angle: number;
+  isGolden: boolean;
 }
 
 interface LaserBeam {
@@ -31,40 +44,100 @@ interface LaserBeam {
   targetY: number;
   color: string;
   alpha: number;
+  width: number;
+}
+
+interface HealMark {
+  x: number;
+  y: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface FrostMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+}
+
+const FREQ_ORDER: FreqType[] = [120, 240, 480];
+
+function getFreqColor(freq: FreqType): string {
+  return freq === 120 ? "#06b6d4" : freq === 240 ? "#f59e0b" : "#f43f5e";
 }
 
 export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps) {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fxRef = useRef<CanvasFXManager>(new CanvasFXManager());
+
   const [gameState, setGameState] = useState<"READY" | "PLAYING" | "GAMEOVER">("READY");
+  const [endReason, setEndReason] = useState<"CLEAR" | "BREACH">("CLEAR");
   const [score, setScore] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(40);
+  const [timeLeft, setTimeLeft] = useState(45);
   const [stage, setStage] = useState(1);
-  const [activeFreq, setActiveFreq] = useState<120 | 240 | 480>(120);
+  const [activeFreq, setActiveFreq] = useState<FreqType>(120);
   const [combo, setCombo] = useState(0);
-  const [tankBreachLevel, setTankBreachLevel] = useState(0); // 0 to 100%
+  const [empCharge, setEmpCharge] = useState(0); // 0..100
+  const [tankBreachLevel, setTankBreachLevel] = useState(0); // 0..100
   const [clearedCount, setClearedCount] = useState(0);
   const [isMuted, setIsMuted] = useState(gameAudio.getMuted());
-  const [feedback, setFeedback] = useState<{ text: string; color: string } | null>(null);
+  const [stageBanner, setStageBanner] = useState<{ text: string; color: string } | null>(null);
 
   const stateRef = useRef({
     isPlaying: false,
+    w: 720,
+    h: 420,
+    dpr: 1,
     score: 0,
     stage: 1,
-    timeLeft: 40,
+    timeLeft: 45,
     combo: 0,
     maxCombo: 0,
+    shotsFired: 0,
+    shotsHit: 0,
+    empCharge: 0,
     breach: 0,
     clearedCount: 0,
-    mouseX: 320,
+    mouseX: 360,
     mouseY: 200,
-    activeFreq: 120 as 120 | 240 | 480,
+    activeFreq: 120 as FreqType,
     defects: [] as ActiveDefect[],
     lasers: [] as LaserBeam[],
-    nextSpawnTimer: 0.6,
+    heals: [] as HealMark[],
+    frost: [] as FrostMote[],
+    nextSpawnTimer: 0.45,
     idCounter: 1,
-    corrugationAnim: 0,
+    scanY: 0,
+    reticleSpin: 0,
+    bannerTimer: 0,
   });
+
+  const finishGame = useCallback(
+    (reason: "CLEAR" | "BREACH") => {
+      const s = stateRef.current;
+      if (!s.isPlaying) return;
+      s.isPlaying = false;
+      setEndReason(reason);
+      setGameState("GAMEOVER");
+      setScore(s.score);
+      setClearedCount(s.clearedCount);
+      setTankBreachLevel(Math.round(s.breach));
+      onFinish(s.score);
+
+      if (reason === "CLEAR") {
+        gameAudio.playVictory();
+        confetti({ particleCount: 75, spread: 70, origin: { y: 0.6 } });
+      } else {
+        gameAudio.playGameOver();
+      }
+    },
+    [onFinish]
+  );
 
   const toggleSound = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -72,344 +145,712 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
     setIsMuted(muted);
   };
 
+  const switchFrequency = useCallback((freq: FreqType) => {
+    stateRef.current.activeFreq = freq;
+    setActiveFreq(freq);
+    gameAudio.playClick();
+  }, []);
+
+  const cycleFrequency = useCallback(
+    (dir: 1 | -1 = 1) => {
+      const cur = stateRef.current.activeFreq;
+      const idx = FREQ_ORDER.indexOf(cur);
+      const next = FREQ_ORDER[(idx + dir + FREQ_ORDER.length) % FREQ_ORDER.length];
+      switchFrequency(next);
+    },
+    [switchFrequency]
+  );
+
+  const triggerEmpSweep = useCallback(() => {
+    const s = stateRef.current;
+    const fx = fxRef.current;
+    if (!s.isPlaying || s.empCharge < 100) return;
+
+    s.empCharge = 0;
+    setEmpCharge(0);
+
+    const turretX = s.w / 2;
+    const turretY = s.h - 14;
+    const targets = [...s.defects];
+    s.defects = [];
+
+    gameAudio.playEmp();
+    fx.triggerShake(9, 0.32);
+    fx.triggerFlash("#38bdf8", 0.34);
+    fx.triggerHitStop(0.055);
+    fx.addRing(turretX, turretY, Math.max(s.w, s.h) * 1.05, "#38bdf8", {
+      startRadius: 24,
+      lineWidth: 5,
+      duration: 0.65,
+    });
+
+    if (targets.length === 0) {
+      s.breach = Math.max(0, s.breach - 15);
+      setTankBreachLevel(Math.round(s.breach));
+      fx.addPopup(s.w / 2, s.h / 2 - 20, "EMP 냉각 실드!", "#38bdf8", {
+        subtext: "위험도 -15% 감소",
+        scale: 1.2,
+      });
+      return;
+    }
+
+    let totalBonus = 0;
+    targets.forEach((d) => {
+      s.combo += 1;
+      s.maxCombo = Math.max(s.maxCombo, s.combo);
+      s.clearedCount += 1;
+      const mult = Math.min(s.combo, 6);
+      const pts = Math.round((d.isGolden ? 900 : 450) * mult);
+      totalBonus += pts;
+
+      s.lasers.push({
+        startX: turretX,
+        startY: turretY,
+        targetX: d.x,
+        targetY: d.y,
+        color: "#38bdf8",
+        alpha: 1,
+        width: 4.5,
+      });
+      s.heals.push({ x: d.x, y: d.y, color: "#34d399", life: 0.9, maxLife: 0.9 });
+      fx.addRing(d.x, d.y, 48, "#38bdf8", { lineWidth: 3 });
+      fx.burstSparks(d.x, d.y, 16, ["#38bdf8", "#fef08a", "#ffffff"], {
+        speedMin: 80,
+        speedMax: 240,
+        gravity: 40,
+      });
+      fx.addPopup(d.x, d.y - 10, `+${pts.toLocaleString()}`, "#38bdf8", { scale: 0.95 });
+    });
+
+    s.score += totalBonus;
+    s.breach = Math.max(0, s.breach - 12);
+    setScore(s.score);
+    setCombo(s.combo);
+    setClearedCount(s.clearedCount);
+    setTankBreachLevel(Math.round(s.breach));
+
+    fx.addPopup(s.w / 2, s.h * 0.36, `EMP 일괄 격파 x${targets.length}!`, "#fef08a", {
+      subtext: `+${totalBonus.toLocaleString()}점 · 위험도 -12%`,
+      scale: 1.3,
+      duration: 1.2,
+    });
+  }, []);
+
   const spawnDefect = (w: number, h: number) => {
     const s = stateRef.current;
-    if (s.defects.length >= 8 + s.stage * 2) return;
+    if (s.defects.length >= 6 + s.stage * 2) return;
 
-    const types: Array<{ type: DefectType; freq: 120 | 240 | 480 }> = [
+    const types: Array<{ type: DefectType; freq: FreqType }> = [
       { type: "crack", freq: 120 },
       { type: "pore", freq: 240 },
       { type: "leak", freq: 480 },
     ];
     const picked = types[Math.floor(Math.random() * types.length)];
+    const isGolden = Math.random() < 0.14;
 
-    const marginX = w * 0.12;
-    const marginY = h * 0.12;
+    const marginX = Math.max(54, w * 0.11);
+    const marginTop = 76;
+    const marginBottom = 64;
+
+    // Avoid spawning directly on top of another defect
+    let x = marginX + Math.random() * Math.max(40, w - marginX * 2);
+    let y = marginTop + Math.random() * Math.max(40, h - marginTop - marginBottom);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const tooClose = s.defects.some((d) => Math.hypot(d.x - x, d.y - y) < 62);
+      if (!tooClose) break;
+      x = marginX + Math.random() * Math.max(40, w - marginX * 2);
+      y = marginTop + Math.random() * Math.max(40, h - marginTop - marginBottom);
+    }
 
     s.defects.push({
       id: s.idCounter++,
-      x: marginX + Math.random() * (w - marginX * 2),
-      y: marginY + Math.random() * (h - marginY * 2),
+      x,
+      y,
       type: picked.type,
       requiredFreq: picked.freq,
-      radius: 18 + Math.random() * 8,
+      radius: isGolden ? 23 : 20 + Math.random() * 5,
       spawnTime: performance.now(),
-      maxLifetime: Math.max(2.0, 4.2 - s.stage * 0.6),
+      maxLifetime: Math.max(2.3, 4.7 - s.stage * 0.65),
       currentLife: 0,
-      cleared: false,
       angle: Math.random() * Math.PI * 2,
+      isGolden,
     });
   };
 
   const startGame = () => {
     const s = stateRef.current;
+    fxRef.current.reset();
     s.isPlaying = true;
     s.score = 0;
     s.stage = 1;
-    s.timeLeft = 40;
+    s.timeLeft = 45;
     s.combo = 0;
     s.maxCombo = 0;
+    s.shotsFired = 0;
+    s.shotsHit = 0;
+    s.empCharge = 0;
     s.breach = 0;
     s.clearedCount = 0;
     s.defects = [];
     s.lasers = [];
+    s.heals = [];
     s.activeFreq = 120;
-    s.nextSpawnTimer = 0.4;
+    s.nextSpawnTimer = 0.35;
+    s.bannerTimer = 0;
 
     setScore(0);
-    setTimeLeft(40);
+    setTimeLeft(45);
     setStage(1);
     setCombo(0);
+    setEmpCharge(0);
     setTankBreachLevel(0);
     setClearedCount(0);
     setActiveFreq(120);
-    setFeedback(null);
+    setStageBanner(null);
     setGameState("PLAYING");
 
-    gameAudio.playClick();
+    gameAudio.playStart();
   };
 
-  // Timer loop
+  // Countdown timer & Stage progression
   useEffect(() => {
     if (gameState !== "PLAYING") return;
     const interval = setInterval(() => {
       const s = stateRef.current;
+      if (!s.isPlaying) return;
       s.timeLeft -= 1;
       setTimeLeft(s.timeLeft);
 
-      // Advance stage every 14 seconds
-      if (s.timeLeft === 26 && s.stage === 1) {
+      if (s.timeLeft === 30 && s.stage === 1) {
         s.stage = 2;
         setStage(2);
-        gameAudio.playVictory();
-        setFeedback({ text: "⚠️ 2단계: 극저온 급랭 수축 스트레스 급증!", color: "#38bdf8" });
-      } else if (s.timeLeft === 12 && s.stage === 2) {
+        s.bannerTimer = 2.6;
+        setStageBanner({ text: "STAGE 2 · 극저온(-163°C) 수축 스트레스 급증", color: "#38bdf8" });
+        gameAudio.playPowerup();
+      } else if (s.timeLeft === 15 && s.stage === 2) {
         s.stage = 3;
         setStage(3);
-        gameAudio.playVictory();
-        setFeedback({ text: "🚨 3단계: 초정밀 헬륨 누설 진공 비상 검사!", color: "#f43f5e" });
+        s.bannerTimer = 2.6;
+        setStageBanner({ text: "STAGE 3 · 초정밀 헬륨 누설 비상 검사!", color: "#f43f5e" });
+        gameAudio.playFever();
       }
 
       if (s.timeLeft <= 0) {
         clearInterval(interval);
-        s.isPlaying = false;
-        setGameState("GAMEOVER");
-        gameAudio.playVictory();
-        onFinish(s.score);
-        confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+        finishGame("CLEAR");
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [gameState]);
+  }, [gameState, finishGame]);
 
-  // Main Render & Interaction Loop
+  // Keyboard shortcuts: 1/2/3, Space cycle, Q EMP
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (!stateRef.current.isPlaying) return;
+      if (e.key === "1") switchFrequency(120);
+      else if (e.key === "2") switchFrequency(240);
+      else if (e.key === "3") switchFrequency(480);
+      else if (e.code === "Space") {
+        e.preventDefault();
+        cycleFrequency(1);
+      } else if (e.key === "q" || e.key === "Q" || e.key === "e" || e.key === "E") {
+        e.preventDefault();
+        triggerEmpSweep();
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [switchFrequency, cycleFrequency, triggerEmpSweep]);
+
+  // Main Canvas Render & Resize Loop
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const wrap = canvasWrapRef.current;
+    if (!canvas || !wrap) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animId: number;
+    const initFrost = (w: number, h: number) => {
+      const arr: FrostMote[] = [];
+      for (let i = 0; i < 36; i++) {
+        arr.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: (Math.random() - 0.5) * 14,
+          vy: 10 + Math.random() * 18,
+          size: 1 + Math.random() * 2.2,
+          alpha: 0.15 + Math.random() * 0.35,
+        });
+      }
+      stateRef.current.frost = arr;
+    };
+
+    const syncSize = () => {
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width < 60 || rect.height < 60) return;
+      const { w, h, dpr } = setupHiDPICanvas(canvas, rect.width, rect.height, 2);
+      stateRef.current.w = w;
+      stateRef.current.h = h;
+      stateRef.current.dpr = dpr;
+      if (stateRef.current.frost.length === 0) initFrost(w, h);
+    };
+
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(wrap);
+
+    let animId = 0;
     let lastTime = performance.now();
 
     const render = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.08);
+      const rawDt = Math.min((now - lastTime) / 1000, 0.06);
       lastTime = now;
+      const fx = fxRef.current;
+      const dt = fx.step(rawDt);
       const s = stateRef.current;
+      const { w, h, dpr } = s;
 
-      const w = canvas.width;
-      const h = canvas.height;
+      // Ambient updates
+      s.scanY = (s.scanY + rawDt * 105) % (h + 80);
+      s.reticleSpin += rawDt * 1.4;
+      if (s.bannerTimer > 0) {
+        s.bannerTimer = Math.max(0, s.bannerTimer - rawDt);
+        if (s.bannerTimer === 0) setStageBanner(null);
+      }
 
-      if (s.isPlaying) {
-        s.corrugationAnim += dt;
+      for (const fm of s.frost) {
+        fm.x += fm.vx * rawDt;
+        fm.y += fm.vy * rawDt;
+        if (fm.y > h + 5) {
+          fm.y = -5;
+          fm.x = Math.random() * w;
+        }
+        if (fm.x < -5) fm.x = w + 5;
+        if (fm.x > w + 5) fm.x = -5;
+      }
 
-        // Spawn defects dynamically
+      if (s.isPlaying && dt > 0) {
+        // Spawn defects
         s.nextSpawnTimer -= dt;
         if (s.nextSpawnTimer <= 0) {
           spawnDefect(w, h);
-          s.nextSpawnTimer = Math.max(0.4, 1.2 - s.stage * 0.25 + Math.random() * 0.4);
+          s.nextSpawnTimer = Math.max(0.42, 1.18 - s.stage * 0.24 + Math.random() * 0.34);
         }
 
         // Update active defects
         for (let i = s.defects.length - 1; i >= 0; i--) {
           const d = s.defects[i];
           d.currentLife += dt;
-
-          // If defect breached threshold!
-          if (d.currentLife >= d.maxLifetime && !d.cleared) {
-            s.breach = Math.min(100, s.breach + 18);
+          if (d.currentLife >= d.maxLifetime) {
+            s.breach = Math.min(100, s.breach + 16);
             s.combo = 0;
-            setCombo(0);
-            setTankBreachLevel(s.breach);
-            setFeedback({ text: "💥 멤브레인 국부 누설 발생 (-100점 / 위험도 상승)!", color: "#ef4444" });
             s.score = Math.max(0, s.score - 100);
+            setCombo(0);
+            setTankBreachLevel(Math.round(s.breach));
             setScore(s.score);
-            gameAudio.playDrop();
+
+            fx.triggerShake(8, 0.25);
+            fx.triggerFlash("#ef4444", 0.25);
+            fx.addRing(d.x, d.y, 52, "#ef4444", { lineWidth: 3.5 });
+            fx.burstSparks(d.x, d.y, 16, ["#ef4444", "#fb923c", "#ffffff"], {
+              speedMin: 60,
+              speedMax: 190,
+            });
+            fx.addPopup(d.x, d.y, "BREACH! -100", "#f87171", {
+              subtext: "누설 위험도 +16%",
+              scale: 1.05,
+            });
+            gameAudio.playHit();
 
             s.defects.splice(i, 1);
 
             if (s.breach >= 100) {
-              s.isPlaying = false;
-              setGameState("GAMEOVER");
-              onFinish(s.score);
+              finishGame("BREACH");
               break;
             }
           }
         }
-
-        // Update Laser Beams
-        for (let i = s.lasers.length - 1; i >= 0; i--) {
-          s.lasers[i].alpha -= dt * 4;
-          if (s.lasers[i].alpha <= 0) {
-            s.lasers.splice(i, 1);
-          }
-        }
       }
 
-      // ----------------- RENDER CANVAS -----------------
-      ctx.clearRect(0, 0, w, h);
+      // Fade lasers & heal marks
+      for (let i = s.lasers.length - 1; i >= 0; i--) {
+        s.lasers[i].alpha -= rawDt * 4.8;
+        if (s.lasers[i].alpha <= 0) s.lasers.splice(i, 1);
+      }
+      for (let i = s.heals.length - 1; i >= 0; i--) {
+        s.heals[i].life -= rawDt;
+        if (s.heals[i].life <= 0) s.heals.splice(i, 1);
+      }
 
-      // Cryogenic Stainless Steel Membrane Background
-      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-      bgGrad.addColorStop(0, "#0b1329");
-      bgGrad.addColorStop(0.5, "#132142");
-      bgGrad.addColorStop(1, "#0a0f1d");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Stainless Steel Corrugated Ribs (주름 격자)
+      // ================== DRAW ==================
       ctx.save();
-      const stepX = 70;
-      const stepY = 55;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const shake = fx.getShakeOffset();
+      ctx.translate(shake.x, shake.y);
 
-      for (let y = 30; y < h; y += stepY) {
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.15)";
+      // 1. Cryogenic Stainless Steel Base
+      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+      bgGrad.addColorStop(0, "#091326");
+      bgGrad.addColorStop(0.5, "#11213d");
+      bgGrad.addColorStop(1, "#08101e");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(-10, -10, w + 20, h + 20);
+
+      // 2. GTT Mark-III Corrugated Stainless Steel Membrane Panels
+      const stepX = 72;
+      const stepY = 58;
+
+      // Subtle panel sheen
+      for (let y = 0; y < h; y += stepY) {
+        // Horizontal corrugation ridge (3-tone metallic bevel)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+        ctx.fillRect(0, y - 3, w, 3);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+        ctx.fillRect(0, y + 1, w, 3);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
-
-        ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-        ctx.fillRect(0, y - 4, w, 8);
       }
-
-      for (let x = 30; x < w; x += stepX) {
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.15)";
+      for (let x = 0; x < w; x += stepX) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+        ctx.fillRect(x - 3, 0, 3, h);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.5)";
+        ctx.fillRect(x + 1, 0, 3, h);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, h);
         ctx.stroke();
-
-        ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-        ctx.fillRect(x - 4, 0, 8, h);
       }
-      ctx.restore();
 
-      // Render Active Defects
-      s.defects.forEach((d) => {
-        const lifeRatio = Math.min(1.0, d.currentLife / d.maxLifetime);
-        const pulse = 1 + Math.sin(now * 0.01 + d.id) * 0.15;
+      // Embossed corrugation knuckle intersections
+      ctx.fillStyle = "rgba(226, 232, 240, 0.12)";
+      for (let y = 0; y < h; y += stepY) {
+        for (let x = 0; x < w; x += stepX) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - 5);
+          ctx.lineTo(x + 5, y);
+          ctx.lineTo(x, y + 5);
+          ctx.lineTo(x - 5, y);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
 
-        // Color based on required frequency
-        // 120kHz: Cyan (#06b6d4)
-        // 240kHz: Amber (#f59e0b)
-        // 480kHz: Rose (#f43f5e)
-        const defectColor =
-          d.requiredFreq === 120 ? "#06b6d4" : d.requiredFreq === 240 ? "#f59e0b" : "#f43f5e";
+      // 3. Sweeping NDT LiDAR Scanline
+      const scanTop = s.scanY - 40;
+      const scanGrad = ctx.createLinearGradient(0, scanTop - 36, 0, scanTop + 4);
+      scanGrad.addColorStop(0, "rgba(16, 185, 129, 0)");
+      scanGrad.addColorStop(0.85, "rgba(16, 185, 129, 0.08)");
+      scanGrad.addColorStop(1, "rgba(52, 211, 153, 0.28)");
+      ctx.fillStyle = scanGrad;
+      ctx.fillRect(0, scanTop - 36, w, 40);
+
+      // 4. Drifting Cryogenic Frost Motes
+      for (const fm of s.frost) {
+        ctx.fillStyle = `rgba(186, 230, 253, ${fm.alpha})`;
+        ctx.beginPath();
+        ctx.arc(fm.x, fm.y, fm.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 5. Breach Danger Edge Vignette
+      if (s.breach > 35) {
+        const dangerAlpha = ((s.breach - 35) / 65) * (0.28 + Math.sin(now * 0.008) * 0.08);
+        const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.25, w / 2, h / 2, w * 0.72);
+        vig.addColorStop(0, "rgba(239, 68, 68, 0)");
+        vig.addColorStop(1, `rgba(239, 68, 68, ${dangerAlpha})`);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // 6. Weld-Seal Heal Marks
+      for (const hm of s.heals) {
+        const a = Math.max(0, hm.life / hm.maxLife);
+        ctx.save();
+        ctx.globalAlpha = a * 0.7;
+        ctx.strokeStyle = hm.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hm.x, hm.y, 12 + (1 - a) * 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(hm.x - 5, hm.y);
+        ctx.lineTo(hm.x - 1, hm.y + 4);
+        ctx.lineTo(hm.x + 6, hm.y - 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 7. Hover Lock-on Detection
+      let hoveredDefect: ActiveDefect | null = null;
+      if (s.isPlaying) {
+        for (let i = s.defects.length - 1; i >= 0; i--) {
+          const d = s.defects[i];
+          if (Math.hypot(s.mouseX - d.x, s.mouseY - d.y) <= d.radius + 16) {
+            hoveredDefect = d;
+            break;
+          }
+        }
+      }
+
+      // 8. Active Defects
+      for (const d of s.defects) {
+        const lifeRatio = Math.min(1, d.currentLife / d.maxLifetime);
+        const pulse = 1 + Math.sin(now * 0.011 + d.id) * 0.14;
+        const defectColor = getFreqColor(d.requiredFreq);
+        const isMatchedFreq = d.requiredFreq === s.activeFreq;
+        const isHovered = hoveredDefect?.id === d.id;
 
         ctx.save();
-        // Danger outer halo
-        const grad = ctx.createRadialGradient(d.x, d.y, 2, d.x, d.y, d.radius * pulse * 1.6);
+
+        // Golden aura if rare precision defect
+        if (d.isGolden) {
+          const goldGrad = ctx.createRadialGradient(d.x, d.y, 4, d.x, d.y, d.radius * 2.1);
+          goldGrad.addColorStop(0, "rgba(250, 204, 21, 0.55)");
+          goldGrad.addColorStop(0.6, "rgba(250, 204, 21, 0.18)");
+          goldGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+          ctx.fillStyle = goldGrad;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.radius * 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Glow halo
+        const grad = ctx.createRadialGradient(d.x, d.y, 2, d.x, d.y, d.radius * pulse * 1.65);
         grad.addColorStop(0, defectColor);
-        grad.addColorStop(0.5, `${defectColor}80`);
+        grad.addColorStop(0.5, `${defectColor}75`);
         grad.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, d.radius * pulse * 1.6, 0, Math.PI * 2);
+        ctx.arc(d.x, d.y, d.radius * pulse * 1.65, 0, Math.PI * 2);
         ctx.fill();
 
-        // Urgency countdown ring
-        ctx.strokeStyle = lifeRatio > 0.7 ? "#ef4444" : "#ffffff";
-        ctx.lineWidth = 2.5;
+        // Subtle inner plate
+        ctx.fillStyle = "rgba(15, 23, 42, 0.62)";
         ctx.beginPath();
-        ctx.arc(d.x, d.y, d.radius + 6, -Math.PI / 2, -Math.PI / 2 + (1 - lifeRatio) * Math.PI * 2);
+        ctx.arc(d.x, d.y, d.radius - 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Match indicator dashed halo when current laser frequency matches
+        if (isMatchedFreq) {
+          ctx.strokeStyle = isHovered ? "#ffffff" : `${defectColor}cc`;
+          ctx.lineWidth = isHovered ? 2.5 : 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.radius + 12, now * 0.003, now * 0.003 + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Urgency countdown arc
+        ctx.strokeStyle = lifeRatio > 0.7 ? "#ef4444" : d.isGolden ? "#facc15" : "#e2e8f0";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(
+          d.x,
+          d.y,
+          d.radius + 5,
+          -Math.PI / 2,
+          -Math.PI / 2 + (1 - lifeRatio) * Math.PI * 2
+        );
         ctx.stroke();
 
-        // Required frequency badge
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(d.x - 24, d.y - d.radius - 16, 48, 14);
-        ctx.strokeStyle = defectColor;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(d.x - 24, d.y - d.radius - 16, 48, 14);
-
-        ctx.fillStyle = defectColor;
-        ctx.font = getGameCanvasFont(9, "bold", true);
-        ctx.textAlign = "center";
-        ctx.fillText(`${d.requiredFreq}kHz`, d.x, d.y - d.radius - 6);
-
-        // Core anomaly shape
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
+        // Core anomaly symbol
+        ctx.strokeStyle = d.isGolden ? "#fef08a" : "#ffffff";
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         if (d.type === "crack") {
           ctx.moveTo(d.x - 10, d.y - 6);
-          ctx.lineTo(d.x - 2, d.y + 4);
-          ctx.lineTo(d.x + 4, d.y - 4);
+          ctx.lineTo(d.x - 3, d.y + 4);
+          ctx.lineTo(d.x + 3, d.y - 5);
           ctx.lineTo(d.x + 10, d.y + 6);
         } else if (d.type === "pore") {
-          ctx.arc(d.x, d.y, 6, 0, Math.PI * 2);
+          ctx.arc(d.x, d.y, 7, 0, Math.PI * 2);
+          ctx.moveTo(d.x + 2.5, d.y);
+          ctx.arc(d.x, d.y, 2.5, 0, Math.PI * 2);
         } else {
-          ctx.moveTo(d.x, d.y - 8);
-          ctx.lineTo(d.x + 8, d.y + 8);
-          ctx.lineTo(d.x - 8, d.y + 8);
+          // Helium gas leak radiating chevrons
+          ctx.moveTo(d.x, d.y - 9);
+          ctx.lineTo(d.x + 8.5, d.y + 7);
+          ctx.lineTo(d.x - 8.5, d.y + 7);
           ctx.closePath();
         }
         ctx.stroke();
 
-        ctx.restore();
-      });
+        // Frequency badge above defect
+        const label = d.isGolden ? `★${d.requiredFreq}` : `${d.requiredFreq}kHz`;
+        const badgeW = 54;
+        const badgeH = 16;
+        const bx = d.x - badgeW / 2;
+        const by = d.y - d.radius - 23;
+        ctx.fillStyle = "rgba(2, 6, 23, 0.9)";
+        ctx.fillRect(bx, by, badgeW, badgeH);
+        ctx.strokeStyle = d.isGolden ? "#facc15" : defectColor;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(bx, by, badgeW, badgeH);
 
-      // Render Laser Beams
-      s.lasers.forEach((l) => {
+        ctx.fillStyle = d.isGolden ? "#fde047" : defectColor;
+        ctx.font = getGameCanvasFont(10, "bold", true);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, d.x, by + badgeH / 2 + 0.5);
+
+        ctx.restore();
+      }
+
+      // 9. Dual-Layer Plasma Laser Beams
+      for (const l of s.lasers) {
         ctx.save();
+        ctx.globalAlpha = Math.max(0, l.alpha);
+        ctx.lineCap = "round";
+
+        // Outer glow
         ctx.strokeStyle = l.color;
-        ctx.globalAlpha = l.alpha;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = l.width * 2.4;
+        ctx.globalAlpha = Math.max(0, l.alpha * 0.35);
         ctx.beginPath();
         ctx.moveTo(l.startX, l.startY);
         ctx.lineTo(l.targetX, l.targetY);
         ctx.stroke();
 
+        // Core beam
+        ctx.globalAlpha = Math.max(0, l.alpha);
+        ctx.strokeStyle = l.color;
+        ctx.lineWidth = l.width;
+        ctx.beginPath();
+        ctx.moveTo(l.startX, l.startY);
+        ctx.lineTo(l.targetX, l.targetY);
+        ctx.stroke();
+
+        // Hot white filament
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1.2, l.width * 0.42);
+        ctx.beginPath();
+        ctx.moveTo(l.startX, l.startY);
+        ctx.lineTo(l.targetX, l.targetY);
+        ctx.stroke();
+
+        // Impact flash dot
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(l.targetX, l.targetY, 6, 0, Math.PI * 2);
+        ctx.arc(l.targetX, l.targetY, 6 * l.alpha, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-      });
+      }
 
-      // Render Crosshair Targeting Reticle
+      // 10. Bottom-Center NDT Laser Emitter Turret
+      const turretX = w / 2;
+      const turretY = h - 8;
+      const aimAngle = Math.atan2(s.mouseY - turretY, s.mouseX - turretX);
+      const activeColor = getFreqColor(s.activeFreq);
+
+      ctx.save();
+      ctx.translate(turretX, turretY);
+      // Base mount
+      ctx.fillStyle = "#0f172a";
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotating emitter barrel
+      ctx.rotate(aimAngle);
+      ctx.fillStyle = "#1e293b";
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(0, -5, 24, 10);
+      ctx.strokeRect(0, -5, 24, 10);
+      ctx.fillStyle = activeColor;
+      ctx.beginPath();
+      ctx.arc(24, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 11. World FX (shockwaves & sparks)
+      fx.renderWorldFX(ctx);
+
+      // 12. Smart Targeting Reticle
       if (s.isPlaying) {
+        const retColor = activeColor;
+        const lockMatched = hoveredDefect && hoveredDefect.requiredFreq === s.activeFreq;
+        const lockMismatch = hoveredDefect && hoveredDefect.requiredFreq !== s.activeFreq;
+
         ctx.save();
-        const retColor =
-          s.activeFreq === 120 ? "#06b6d4" : s.activeFreq === 240 ? "#f59e0b" : "#f43f5e";
+        ctx.translate(s.mouseX, s.mouseY);
 
-        // Outer rotating brackets
+        // Rotating segmented ring
+        ctx.save();
+        ctx.rotate(s.reticleSpin);
+        ctx.strokeStyle = lockMismatch ? "#ef4444" : lockMatched ? "#34d399" : retColor;
+        ctx.lineWidth = lockMatched ? 2.6 : 1.8;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, lockMatched ? 24 : 28, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Crosshair ticks
         ctx.strokeStyle = retColor;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(s.mouseX, s.mouseY, 26, 0, Math.PI * 2);
+        ctx.moveTo(-36, 0);
+        ctx.lineTo(-14, 0);
+        ctx.moveTo(14, 0);
+        ctx.lineTo(36, 0);
+        ctx.moveTo(0, -36);
+        ctx.lineTo(0, -14);
+        ctx.moveTo(0, 14);
+        ctx.lineTo(0, 36);
         ctx.stroke();
 
-        // Crosshairs
+        // Center dot
+        ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.moveTo(s.mouseX - 34, s.mouseY);
-        ctx.lineTo(s.mouseX - 12, s.mouseY);
-        ctx.moveTo(s.mouseX + 12, s.mouseY);
-        ctx.lineTo(s.mouseX + 34, s.mouseY);
-        ctx.moveTo(s.mouseX, s.mouseY - 34);
-        ctx.lineTo(s.mouseX, s.mouseY - 12);
-        ctx.moveTo(s.mouseX, s.mouseY + 12);
-        ctx.lineTo(s.mouseX, s.mouseY + 34);
-        ctx.stroke();
+        ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+        ctx.fill();
 
-        // Frequency Label on Reticle
-        ctx.fillStyle = retColor;
+        // Status label below reticle
         ctx.font = getGameCanvasFont(10, "black", true);
         ctx.textAlign = "center";
-        ctx.fillText(`[${s.activeFreq}kHz]`, s.mouseX, s.mouseY + 40);
+        ctx.textBaseline = "top";
+        if (lockMismatch && hoveredDefect) {
+          ctx.fillStyle = "#f87171";
+          ctx.fillText(`→ ${hoveredDefect.requiredFreq}kHz 전환!`, 0, 34);
+        } else if (lockMatched) {
+          ctx.fillStyle = "#34d399";
+          ctx.fillText(`LOCK · ${s.activeFreq}kHz`, 0, 34);
+        } else {
+          ctx.fillStyle = retColor;
+          ctx.fillText(`${s.activeFreq}kHz`, 0, 34);
+        }
 
         ctx.restore();
       }
 
+      // 13. Screen FX (flash + floating score popups)
+      fx.renderScreenFX(ctx, w, h);
+
+      ctx.restore();
       animId = requestAnimationFrame(render);
     };
 
     animId = requestAnimationFrame(render);
-
-    const container = mountRef.current;
-    if (!container) return;
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cw = entry.contentRect.width;
-        const ch = entry.contentRect.height;
-        if (cw > 50 && ch > 50) {
-          canvas.width = cw;
-          canvas.height = ch;
-        }
-      }
-    });
-    resizeObserver.observe(container);
-
     return () => {
       cancelAnimationFrame(animId);
-      resizeObserver.disconnect();
+      ro.disconnect();
     };
-  }, [gameState]);
+  }, [finishGame]);
 
-  // Pointer Movement
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -418,254 +859,405 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
     stateRef.current.mouseY = e.clientY - rect.top;
   };
 
-  // Laser Strike Trigger (Click to scan & neutralize)
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (!stateRef.current.isPlaying) return;
+    cycleFrequency(e.deltaY > 0 ? 1 : -1);
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (stateRef.current.isPlaying) {
+      cycleFrequency(1);
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (gameState !== "PLAYING") return;
+    if (e.button === 2) return; // Right-click handled by contextMenu for frequency cycle
+    if (gameState !== "PLAYING" || !stateRef.current.isPlaying) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
+
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
     const s = stateRef.current;
-    const currentFreq = s.activeFreq;
+    const fx = fxRef.current;
+    s.mouseX = mx;
+    s.mouseY = my;
+    s.shotsFired += 1;
 
-    // Laser beam visualization
-    const beamColor = currentFreq === 120 ? "#06b6d4" : currentFreq === 240 ? "#f59e0b" : "#f43f5e";
+    const currentFreq = s.activeFreq;
+    const beamColor = getFreqColor(currentFreq);
+
     s.lasers.push({
-      startX: mx,
-      startY: canvas.height,
+      startX: s.w / 2,
+      startY: s.h - 14,
       targetX: mx,
       targetY: my,
       color: beamColor,
-      alpha: 1.0,
+      alpha: 1,
+      width: 3.2,
     });
-
-    gameAudio.playClick();
+    gameAudio.playLaser(currentFreq);
 
     // Check hit on defects
     let hitFound = false;
-
     for (let i = s.defects.length - 1; i >= 0; i--) {
       const d = s.defects[i];
       const dist = Math.hypot(mx - d.x, my - d.y);
 
-      if (dist <= d.radius + 12) {
+      if (dist <= d.radius + 16) {
         hitFound = true;
-
         if (d.requiredFreq === currentFreq) {
-          // MATCHED RESONANCE FREQUENCY!
+          s.shotsHit += 1;
           const reactionTime = (performance.now() - d.spawnTime) / 1000;
-          const isInstant = reactionTime < 0.8;
+          const isInstant = reactionTime < 0.85;
 
           s.combo += 1;
           s.maxCombo = Math.max(s.maxCombo, s.combo);
           s.clearedCount += 1;
 
-          const basePts = 350;
-          const speedBonus = isInstant ? 500 : Math.round(Math.max(0, 300 - reactionTime * 80));
-          const precisionBonus = Math.round(Math.max(0, 1 - dist / (d.radius + 12)) * 300);
-          const totalEarned = (basePts + speedBonus + precisionBonus) * Math.min(s.combo, 6);
+          const basePts = 360;
+          const speedBonus = isInstant ? 480 : Math.round(Math.max(0, 280 - reactionTime * 75));
+          const precisionBonus = Math.round(Math.max(0, 1 - dist / (d.radius + 16)) * 280);
+          const goldMult = d.isGolden ? 2.5 : 1;
+          const comboMult = Math.min(s.combo, 6);
+          const totalEarned = Math.round((basePts + speedBonus + precisionBonus) * comboMult * goldMult);
 
           s.score += totalEarned;
+          s.empCharge = Math.min(100, s.empCharge + (d.isGolden ? 30 : 17));
+
+          if (d.isGolden) {
+            s.breach = Math.max(0, s.breach - 15);
+            setTankBreachLevel(Math.round(s.breach));
+          }
+
           setScore(s.score);
           setCombo(s.combo);
           setClearedCount(s.clearedCount);
+          setEmpCharge(Math.round(s.empCharge));
 
-          setFeedback({
-            text: isInstant
-              ? `⚡ INSTANT RESOLVE! 초고속 탐지 (+${totalEarned.toLocaleString()}점)`
-              : `🎯 공진 차단 성공 (+${totalEarned.toLocaleString()}점)`,
-            color: "#10b981",
+          // Juice
+          s.heals.push({ x: d.x, y: d.y, color: "#34d399", life: 0.75, maxLife: 0.75 });
+          fx.addRing(d.x, d.y, d.isGolden ? 64 : 44, d.isGolden ? "#facc15" : beamColor, {
+            lineWidth: d.isGolden ? 4 : 2.6,
           });
+          fx.burstSparks(
+            d.x,
+            d.y,
+            d.isGolden ? 26 : 14,
+            d.isGolden ? ["#facc15", "#fef08a", "#ffffff"] : [beamColor, "#34d399", "#ffffff"],
+            { speedMin: 70, speedMax: 220, gravity: 55 }
+          );
 
-          gameAudio.playPerfect(Math.min(s.combo, 8));
+          if (d.isGolden) {
+            fx.triggerHitStop(0.04);
+            fx.triggerShake(5, 0.18);
+            fx.addPopup(d.x, d.y - 12, `★ +${totalEarned.toLocaleString()}`, "#fde047", {
+              subtext: "골든 정밀 보수 · 위험도 -15%",
+              scale: 1.22,
+            });
+            gameAudio.playFever();
+          } else if (isInstant) {
+            fx.addPopup(d.x, d.y - 10, `⚡ +${totalEarned.toLocaleString()}`, "#34d399", {
+              subtext: `INSTANT · x${comboMult}`,
+              scale: 1.08,
+            });
+            gameAudio.playPerfect(Math.min(s.combo, 8));
+          } else {
+            fx.addPopup(d.x, d.y - 8, `+${totalEarned.toLocaleString()}`, beamColor, {
+              subtext: s.combo >= 3 ? `${s.combo} COMBO` : undefined,
+              scale: 0.96,
+            });
+            gameAudio.playPerfect(Math.min(s.combo, 8));
+          }
+
           s.defects.splice(i, 1);
         } else {
-          // FREQUENCY MISMATCH PENALTY!
+          // Frequency mismatch
           s.combo = 0;
-          setCombo(0);
           s.score = Math.max(0, s.score - 60);
+          setCombo(0);
           setScore(s.score);
-          setFeedback({
-            text: `⚠️ 주파수 불일치! [${d.requiredFreq}kHz]로 전환 필요 (-60점)`,
-            color: "#f43f5e",
+          fx.triggerShake(5, 0.16);
+          fx.addRing(d.x, d.y, 34, "#ef4444", { lineWidth: 2.5 });
+          fx.addPopup(d.x, d.y - 10, `${d.requiredFreq}kHz 필요!`, "#f43f5e", {
+            subtext: "주파수 불일치 (-60)",
+            scale: 1.0,
           });
-          gameAudio.playDrop();
+          gameAudio.playError();
         }
         break;
       }
     }
 
     if (!hitFound) {
-      // Blank air shot
       s.combo = 0;
       setCombo(0);
+      fx.burstSparks(mx, my, 5, [beamColor, "#94a3b8"], {
+        speedMin: 30,
+        speedMax: 90,
+        gravity: 40,
+        lifeMin: 0.18,
+        lifeMax: 0.3,
+      });
     }
   };
 
-  const switchFrequency = (freq: 120 | 240 | 480) => {
-    stateRef.current.activeFreq = freq;
-    setActiveFreq(freq);
-    gameAudio.playClick();
-  };
-
-  // Keyboard shortcut 1, 2, 3
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "1") switchFrequency(120);
-      if (e.key === "2") switchFrequency(240);
-      if (e.key === "3") switchFrequency(480);
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, []);
+  const accuracy =
+    stateRef.current.shotsFired > 0
+      ? Math.round((stateRef.current.shotsHit / stateRef.current.shotsFired) * 100)
+      : 100;
 
   return (
-    <div
-      ref={mountRef}
-      className="relative w-full h-full flex-1 min-h-0 flex flex-col bg-slate-950 rounded-xl lg:rounded-2xl overflow-hidden select-none font-hd text-white"
-    >
+    <div className="relative w-full h-full flex-1 min-h-0 flex flex-col bg-slate-950 rounded-xl lg:rounded-2xl overflow-hidden select-none font-hd text-white">
       {/* Canvas Viewport Container */}
-      <div className="relative flex-1 w-full min-h-0 overflow-hidden">
+      <div ref={canvasWrapRef} className="relative flex-1 w-full min-h-0 overflow-hidden">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          className="w-full h-full block cursor-crosshair touch-none"
+          onWheel={handleWheel}
+          onContextMenu={handleContextMenu}
+          className="w-full h-full block cursor-none touch-none"
         />
 
-      {/* Top HUD */}
-      <div className="absolute top-2 sm:top-3 left-2 sm:left-3 right-2 sm:right-3 flex items-center justify-between pointer-events-none z-10">
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <div className="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 shadow-lg flex items-center gap-1.5 sm:gap-2">
-            <Scan className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
-            <span className="text-[11px] sm:text-[12px] font-black text-emerald-400 uppercase tracking-wider">
-              {stage}단계: {stage === 1 ? "상온 기밀 검사" : stage === 2 ? "극저온 급랭 수축" : "헬륨 초미세 누설"}
-            </span>
-            <span className="text-[10px] sm:text-[11px] text-slate-300 font-bold bg-slate-800 px-1.5 sm:px-2 py-0.5 rounded-full">
-              결함 제거: {clearedCount}개
-            </span>
+        {/* Top HUD */}
+        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none z-10">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-1.5 shadow-lg flex items-center gap-2">
+              <Scan className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-[11px] sm:text-xs font-black text-emerald-400 tracking-wide">
+                STAGE {stage} · {stage === 1 ? "상온 기밀" : stage === 2 ? "극저온 수축" : "헬륨 진공"}
+              </span>
+              <span className="text-[11px] text-slate-300 font-bold tabular-nums border-l border-slate-700 pl-2">
+                제거 {clearedCount}
+              </span>
+            </div>
+
+            {combo >= 2 && (
+              <div className="bg-emerald-500/20 border border-emerald-400/50 rounded-xl px-2.5 py-1 text-emerald-300 text-xs font-black tabular-nums">
+                {combo} COMBO
+              </div>
+            )}
+
+            {/* Breach Danger Meter */}
+            <div className="bg-slate-900/90 border border-slate-700/80 rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+              <ShieldAlert
+                className={`w-3.5 h-3.5 ${tankBreachLevel >= 60 ? "text-rose-400" : "text-slate-400"}`}
+              />
+              <div className="w-16 sm:w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    tankBreachLevel >= 65
+                      ? "bg-rose-500"
+                      : tankBreachLevel >= 35
+                      ? "bg-amber-400"
+                      : "bg-emerald-400"
+                  }`}
+                  style={{ width: `${tankBreachLevel}%` }}
+                />
+              </div>
+              <span
+                className={`text-[10px] font-bold tabular-nums ${
+                  tankBreachLevel >= 65 ? "text-rose-400" : "text-slate-300"
+                }`}
+              >
+                {tankBreachLevel}%
+              </span>
+            </div>
           </div>
 
-          {combo > 1 && (
-            <div className="bg-emerald-500/20 border border-emerald-500/40 rounded-xl px-2.5 py-1 text-emerald-400 text-[11px] font-black animate-pulse">
-              ⚡ {combo} COMBO!
+          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <div
+              className={`bg-slate-900/90 border rounded-xl px-2.5 py-1.5 text-xs font-bold tabular-nums ${
+                timeLeft <= 10
+                  ? "border-rose-500/60 text-rose-400"
+                  : "border-slate-700 text-slate-200"
+              }`}
+            >
+              {timeLeft}초
             </div>
-          )}
 
-          {tankBreachLevel > 0 && (
-            <div className="bg-rose-500/20 border border-rose-500/40 rounded-xl px-2.5 py-1 text-rose-400 text-[11px] font-bold">
-              누설 위험도: {tankBreachLevel}%
+            <button
+              onClick={toggleSound}
+              className="p-2 bg-slate-900/90 hover:bg-slate-800 text-slate-300 rounded-xl border border-slate-700 shadow-md active:scale-95 cursor-pointer"
+              title={isMuted ? "소리 켜기" : "음소거"}
+            >
+              {isMuted ? (
+                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+            </button>
+
+            <div className="bg-slate-900/95 border border-emerald-500/35 rounded-xl px-3.5 py-1.5 shadow-lg flex items-center gap-1.5">
+              <Award className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-sm font-black text-emerald-400 tabular-nums">
+                {score.toLocaleString()}점
+              </span>
             </div>
-          )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-          <div className="bg-slate-900/90 border border-slate-700 rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-300">
-            ⏳ {timeLeft}초
+        {/* Stage Transition Banner */}
+        {stageBanner && gameState === "PLAYING" && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 pointer-events-none z-10 animate-in fade-in zoom-in-95 duration-200">
+            <div
+              className="px-4 py-1.5 rounded-xl font-black text-xs shadow-xl border bg-slate-950/90 backdrop-blur-md whitespace-nowrap"
+              style={{ color: stageBanner.color, borderColor: `${stageBanner.color}66` }}
+            >
+              {stageBanner.text}
+            </div>
           </div>
+        )}
 
-          <button
-            onClick={toggleSound}
-            className="p-1.5 sm:p-2 bg-slate-800/90 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 shadow-md active:scale-95"
-          >
-            {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
-          </button>
+        {/* Start / Game Over Overlay */}
+        {gameState !== "PLAYING" && (
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-5 z-20 text-center animate-in fade-in duration-200">
+            <div
+              className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-3 shadow-xl ${
+                gameState === "GAMEOVER" && endReason === "BREACH"
+                  ? "bg-gradient-to-br from-rose-500 to-red-700 shadow-rose-500/20"
+                  : "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20"
+              }`}
+            >
+              {gameState === "GAMEOVER" && endReason === "BREACH" ? (
+                <ShieldAlert className="w-7 h-7 text-white stroke-[2.2]" />
+              ) : (
+                <Scan className="w-7 h-7 text-white stroke-[2.5]" />
+              )}
+            </div>
 
-          <div className="bg-slate-900/95 border border-emerald-500/30 rounded-xl px-3 sm:px-4 py-1 sm:py-1.5 shadow-lg flex items-center gap-1.5">
-            <Award className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-[14px] sm:text-[15px] font-black text-emerald-400 tabular-nums">
-              {score.toLocaleString()}점
-            </span>
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1 tracking-tight">
+              {gameState === "READY"
+                ? "LNG 화물창 레이저 검사"
+                : endReason === "CLEAR"
+                ? "기밀 검사 합격 완료!"
+                : "누설 임계치 초과"}
+            </h3>
+
+            {gameState === "READY" ? (
+              <>
+                <p className="text-xs sm:text-sm text-slate-300 mb-4">
+                  결함 색상에 맞는 주파수를 선택하고 클릭해 모두 제거하세요.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                    <div className="text-[11px] font-black text-cyan-400 mb-0.5">1·2·3 / 휠 / 우클릭</div>
+                    <div className="text-xs font-bold text-white">주파수 전환</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">파랑120 · 주황240 · 빨강480</div>
+                  </div>
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                    <div className="text-[11px] font-black text-emerald-400 mb-0.5">결함 클릭</div>
+                    <div className="text-xs font-bold text-white">색상 일치 시 격파</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">★골든 결함은 점수 2.5배</div>
+                  </div>
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                    <div className="text-[11px] font-black text-amber-400 mb-0.5">Q (EMP 100%)</div>
+                    <div className="text-xs font-bold text-white">전체 일괄 스캔</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">화면의 모든 결함 즉시 제거</div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="grid grid-cols-3 gap-2.5 mb-5 w-full max-w-sm">
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                  <div className="text-[10px] text-slate-400">최종 점수</div>
+                  <div className="text-base font-black text-emerald-400 tabular-nums">
+                    {score.toLocaleString()}
+                  </div>
+                </div>
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                  <div className="text-[10px] text-slate-400">제거 / 최대콤보</div>
+                  <div className="text-base font-black text-white tabular-nums">
+                    {clearedCount} / {stateRef.current.maxCombo}
+                  </div>
+                </div>
+                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                  <div className="text-[10px] text-slate-400">명중률</div>
+                  <div className="text-base font-black text-cyan-400 tabular-nums">{accuracy}%</div>
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={startGame}
+              className="px-7 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+            >
+              {gameState === "READY" ? (
+                <Play className="w-4 h-4 fill-current" />
+              ) : (
+                <RotateCcw className="w-4 h-4" />
+              )}
+              <span>{gameState === "READY" ? "레이저 검사 시작" : "다시 검사"}</span>
+            </button>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Floating Center Feedback */}
-      {feedback && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 pointer-events-none z-10 animate-in fade-in duration-150">
-          <div
-            className="px-4 py-1.5 rounded-full font-black text-[12px] shadow-xl border bg-slate-900/90 backdrop-blur-md whitespace-nowrap"
-            style={{ color: feedback.color, borderColor: `${feedback.color}40` }}
-          >
-            {feedback.text}
-          </div>
-        </div>
-      )}
-
-      {/* Start / Game Over Modal Screen */}
-      {gameState !== "PLAYING" && (
-        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-6 z-20 text-center animate-in fade-in duration-200">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center mb-3 shadow-xl shadow-emerald-500/20">
-            <Scan className="w-7 h-7 text-white stroke-[2.5]" />
-          </div>
-
-          <h3 className="text-lg sm:text-xl font-black text-white mb-1.5 tracking-tight">
-            {gameState === "READY" ? "LNG 극저온 멤브레인 레이저 검사" : "비파괴 레이저 검사 완료"}
-          </h3>
-
-          <p className="text-xs sm:text-[13px] text-slate-300 max-w-md mb-5 leading-relaxed">
-            {gameState === "READY"
-              ? "영하 163°C 극저온 LNG 화물창 스테인리스 멤브레인의 결함 탐지! 결함 색상(청색 120kHz / 황색 240kHz / 적색 480kHz)에 맞춰 하단 버튼이나 숫자키[1, 2, 3]로 전환한 뒤 클릭하여 레이저로 격파하세요."
-              : `최종 검사 점수: ${score.toLocaleString()}점 (제거한 결함: ${clearedCount}개 / 최대 ${stateRef.current.maxCombo}콤보)`}
-          </p>
-
-          <button
-            onClick={startGame}
-            className="px-6 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
-          >
-            {gameState === "READY" ? <Play className="w-4 h-4 fill-current" /> : <RotateCcw className="w-4 h-4" />}
-            <span>{gameState === "READY" ? "초정밀 레이저 검사 시작" : "다시 검사하기"}</span>
-          </button>
-        </div>
-      )}
-
-      </div>
-
-      {/* Dedicated Bottom Frequency Selector Bar - Outside the canvas so buttons never obscure flaws! */}
+      {/* Dedicated Bottom Frequency & EMP Control Bar */}
       <div className="px-3 py-2 bg-slate-900 border-t border-slate-800 shrink-0 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <span className="text-[11px] font-bold text-slate-400 hidden sm:inline">레이저 주파수:</span>
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           <button
             onClick={() => switchFrequency(120)}
-            className={`px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
               activeFreq === 120
                 ? "bg-cyan-500 text-slate-950 border-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.5)]"
                 : "bg-slate-800 text-cyan-400 border-slate-700 hover:bg-slate-700"
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            <span>[1] 120kHz (미세 균열)</span>
+            <span>[1] 120kHz 균열</span>
           </button>
 
           <button
             onClick={() => switchFrequency(240)}
-            className={`px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
               activeFreq === 240
                 ? "bg-amber-500 text-slate-950 border-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]"
                 : "bg-slate-800 text-amber-400 border-slate-700 hover:bg-slate-700"
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            <span>[2] 240kHz (기공 결함)</span>
+            <span>[2] 240kHz 기공</span>
           </button>
 
           <button
             onClick={() => switchFrequency(480)}
-            className={`px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
               activeFreq === 480
                 ? "bg-rose-500 text-slate-950 border-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.5)]"
                 : "bg-slate-800 text-rose-400 border-slate-700 hover:bg-slate-700"
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            <span>[3] 480kHz (헬륨 누설)</span>
+            <span>[3] 480kHz 누설</span>
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-400 font-mono hidden md:block">
-          키보드 [1], [2], [3] 즉시 전환 가능 · 결함 색상과 일치시켜 격파
+        {/* EMP Overcharge Sweep Trigger */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={triggerEmpSweep}
+            disabled={gameState !== "PLAYING" || empCharge < 100}
+            className={`px-3 py-1.5 rounded-lg font-black text-xs flex items-center gap-1.5 border transition-all active:scale-95 ${
+              empCharge >= 100 && gameState === "PLAYING"
+                ? "bg-gradient-to-r from-sky-400 to-cyan-300 text-slate-950 border-sky-200 shadow-[0_0_14px_rgba(56,189,248,0.65)] cursor-pointer"
+                : "bg-slate-800/80 text-slate-400 border-slate-700 cursor-not-allowed"
+            }`}
+          >
+            {empCharge >= 100 ? (
+              <Sparkles className="w-3.5 h-3.5" />
+            ) : (
+              <Zap className="w-3.5 h-3.5" />
+            )}
+            <span className="tabular-nums">
+              {empCharge >= 100 ? "[Q] EMP 일괄 스캔!" : `EMP ${empCharge}%`}
+            </span>
+          </button>
         </div>
       </div>
     </div>

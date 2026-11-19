@@ -6,6 +6,7 @@ import TaskModal from "./Modals/TaskModal";
 import AdminAuthModal from "./Modals/AdminAuthModal";
 import AdminPanelModal from "./Modals/AdminPanelModal";
 import GamesModal from "./Modals/GamesModal";
+import AIReportModal from "./Modals/AIReportModal";
 import { useAppStore } from "../store/useAppStore";
 import { Sliders, Filter, Star } from "lucide-react";
 import { TEAMS } from "../lib/constants";
@@ -27,6 +28,7 @@ export default function Workspace() {
   const [isAdminAuthOpen, setIsAdminAuthOpen] = useState(false);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
   const [isGamesModalOpen, setIsGamesModalOpen] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isMobileScheduleOpen, setIsMobileScheduleOpen] = useState(false);
   const filteredTasks = tasks.filter((task) => {
     const matchTeam = filterTeam === "all" || task.teamId === filterTeam;
@@ -73,6 +75,7 @@ export default function Workspace() {
           onNewTask={() => handleOpenTaskModal()}
           onOpenAdmin={() => setIsAdminAuthOpen(true)}
           onOpenGames={() => setIsGamesModalOpen(true)}
+          onOpenReport={() => setIsReportModalOpen(true)}
         />{" "}
         <main className="flex-1 p-0 sm:p-4 md:p-6 lg:p-8 flex flex-col xl:flex-row gap-0 sm:gap-6 max-w-[1800px] mx-auto w-full h-full min-h-0 relative bg-white sm:bg-transparent">
           {" "}
@@ -187,6 +190,7 @@ export default function Workspace() {
             filteredTasks={filteredTasks}
             onOpenTaskModal={handleOpenTaskModal}
             onEditTask={handleEditTask}
+            onOpenReport={() => setIsReportModalOpen(true)}
             isMobileOpen={isMobileScheduleOpen}
             onCloseMobile={() => setIsMobileScheduleOpen(false)}
             onToggleMobile={() =>
@@ -216,6 +220,9 @@ export default function Workspace() {
         )}{" "}
         {isGamesModalOpen && (
           <GamesModal onClose={() => setIsGamesModalOpen(false)} />
+        )}{" "}
+        {isReportModalOpen && (
+          <AIReportModal onClose={() => setIsReportModalOpen(false)} />
         )}{" "}
       </div>{" "}
     </div>

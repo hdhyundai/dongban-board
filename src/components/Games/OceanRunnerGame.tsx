@@ -1,8 +1,21 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Play, RotateCcw, Volume2, VolumeX, Compass, Zap, Gauge, ArrowLeft, ArrowRight, Award, ShieldAlert } from "lucide-react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import {
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Compass,
+  Zap,
+  Gauge,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  ShieldAlert,
+} from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
 
 interface OceanRunnerGameProps {
   onFinish: (score: number) => void;
@@ -11,12 +24,15 @@ interface OceanRunnerGameProps {
 interface Obstacle {
   id: number;
   x: number;
-  y: number; // Y moves downward in top-down scrolling
+  y: number;
   width: number;
   height: number;
   type: "reef" | "container" | "gate" | "fuel";
+  color?: string;
   passed: boolean;
+  nearMissed?: boolean;
   collected?: boolean;
+  bobPhase: number;
 }
 
 interface WakeParticle {
@@ -28,17 +44,22 @@ interface WakeParticle {
   alpha: number;
 }
 
+const CONTAINER_COLORS = ["#dc2626", "#ea580c", "#0284c7", "#7c3aed"];
+
 export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fxRef = useRef(new CanvasFXManager());
 
   const [gameState, setGameState] = useState<"READY" | "PLAYING" | "GAMEOVER">("READY");
   const [score, setScore] = useState(0);
   const [speedKnots, setSpeedKnots] = useState(18);
   const [distanceMeters, setDistanceMeters] = useState(0);
   const [shipHullLife, setShipHullLife] = useState(3);
+  const [turboCharge, setTurboCharge] = useState(50); // 0 to 100
+  const [combo, setCombo] = useState(0);
+  const [seaStageName, setSeaStageName] = useState("영암만 출항 수로");
   const [isMuted, setIsMuted] = useState(gameAudio.getMuted());
-  const [ecoBoostTime, setEcoBoostTime] = useState(0);
 
   const keysRef = useRef<{ left: boolean; right: boolean; boost: boolean }>({
     left: false,
@@ -50,78 +71,100 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
     isPlaying: false,
     score: 0,
     distance: 0,
-    speed: 18, // knots
+    speed: 18,
     shipX: 400,
-    shipTargetX: 400,
     shipY: 420,
     shipAngle: 0,
+    shipVx: 0,
+    pointerTargetX: null as number | null,
     obstacles: [] as Obstacle[],
     nextObstacleY: -100,
     wakeParticles: [] as WakeParticle[],
     hullLife: 3,
-    ecoBoost: 0,
+    invulnTimer: 0,
+    turboCharge: 55, // 0..100 energy
+    isBoosting: false,
     combo: 0,
+    maxCombo: 0,
+    nearMissCount: 0,
     screenW: 800,
     screenH: 520,
+    dpr: 1,
     waterOffset: 0,
+    lastHudSync: 0,
     lastTime: performance.now(),
   });
 
   const toggleSound = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const muted = gameAudio.toggleMute();
-    setIsMuted(muted);
+    setIsMuted(gameAudio.toggleMute());
   };
 
-  const startGame = () => {
-    stateRef.current.isPlaying = true;
-    stateRef.current.score = 0;
-    stateRef.current.distance = 0;
-    stateRef.current.speed = 18;
-    stateRef.current.shipX = stateRef.current.screenW / 2;
-    stateRef.current.shipTargetX = stateRef.current.screenW / 2;
-    stateRef.current.shipY = stateRef.current.screenH - 100;
-    stateRef.current.shipAngle = 0;
-    stateRef.current.obstacles = [];
-    stateRef.current.nextObstacleY = -120;
-    stateRef.current.wakeParticles = [];
-    stateRef.current.hullLife = 3;
-    stateRef.current.ecoBoost = 0;
-    stateRef.current.combo = 0;
-    stateRef.current.lastTime = performance.now();
+  const startGame = useCallback(() => {
+    const s = stateRef.current;
+    fxRef.current.reset();
+
+    s.isPlaying = true;
+    s.score = 0;
+    s.distance = 0;
+    s.speed = 18;
+    s.shipX = s.screenW / 2;
+    s.shipY = s.screenH - 96;
+    s.shipAngle = 0;
+    s.shipVx = 0;
+    s.pointerTargetX = null;
+    s.obstacles = [];
+    s.nextObstacleY = -120;
+    s.wakeParticles = [];
+    s.hullLife = 3;
+    s.invulnTimer = 0;
+    s.turboCharge = 55;
+    s.isBoosting = false;
+    s.combo = 0;
+    s.maxCombo = 0;
+    s.nearMissCount = 0;
+    s.lastTime = performance.now();
+    s.lastHudSync = 0;
 
     setGameState("PLAYING");
     setScore(0);
     setDistanceMeters(0);
     setSpeedKnots(18);
     setShipHullLife(3);
-    setEcoBoostTime(0);
+    setTurboCharge(55);
+    setCombo(0);
+    setSeaStageName("영암만 출항 수로");
 
     gameAudio.playStart();
-  };
+  }, []);
 
-  const handleGameOver = () => {
-    if (!stateRef.current.isPlaying) return;
-    stateRef.current.isPlaying = false;
-    const finalScore = Math.floor(stateRef.current.score);
+  const handleGameOver = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.isPlaying) return;
+    s.isPlaying = false;
+    const finalScore = Math.floor(s.score);
 
     setGameState("GAMEOVER");
     setScore(finalScore);
+    setDistanceMeters(Math.floor(s.distance));
+    setShipHullLife(0);
 
-    if (finalScore >= 1200) {
+    if (finalScore >= 2000) {
       gameAudio.playVictory();
-      confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
+      confetti({ particleCount: 80, spread: 68, origin: { y: 0.6 } });
     } else {
       gameAudio.playFailure();
     }
 
     onFinish(finalScore);
-  };
+  }, [onFinish]);
 
   // Keyboard controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", " "].includes(e.key)) {
+        if (stateRef.current.isPlaying) e.preventDefault();
+      }
       if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keysRef.current.left = true;
       if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keysRef.current.right = true;
       if (e.key === " " || e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
@@ -144,7 +187,22 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
     };
   }, []);
 
-  // Main 2D Canvas Loop & Resize
+  // Direct pointer/touch steering on canvas
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!stateRef.current.isPlaying || e.buttons === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    stateRef.current.pointerTargetX = e.clientX - rect.left;
+  };
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!stateRef.current.isPlaying) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    stateRef.current.pointerTargetX = e.clientX - rect.left;
+  };
+  const handleCanvasPointerUp = () => {
+    stateRef.current.pointerTargetX = null;
+  };
+
+  // Main 2D Canvas Loop
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = mountRef.current;
@@ -154,400 +212,569 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(280, Math.floor(rect.height));
-
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-
+      if (rect.width < 50 || rect.height < 50) return;
+      const { w, h, dpr } = setupHiDPICanvas(canvas, rect.width, rect.height);
       stateRef.current.screenW = w;
       stateRef.current.screenH = h;
+      stateRef.current.dpr = dpr;
       if (!stateRef.current.isPlaying) {
         stateRef.current.shipX = w / 2;
-        stateRef.current.shipTargetX = w / 2;
-        stateRef.current.shipY = h - 90;
+        stateRef.current.shipY = h - 96;
       }
     };
 
-    const ro = new ResizeObserver(() => resize());
+    const ro = new ResizeObserver(resize);
     ro.observe(container);
     resize();
 
     const spawnObstacle = () => {
-      const w = stateRef.current.screenW;
-      const types: Array<"reef" | "container" | "gate" | "fuel"> = ["container", "reef", "gate", "fuel"];
+      const s = stateRef.current;
+      const w = s.screenW;
       const roll = Math.random();
       let type: "reef" | "container" | "gate" | "fuel" = "container";
-      if (roll < 0.35) type = "container";
-      else if (roll < 0.65) type = "reef";
-      else if (roll < 0.85) type = "gate";
+      if (roll < 0.36) type = "container";
+      else if (roll < 0.64) type = "reef";
+      else if (roll < 0.86) type = "gate";
       else type = "fuel";
 
-      const margin = 70;
-      const x = margin + Math.random() * (w - margin * 2);
+      const margin = 76;
+      const x = margin + Math.random() * Math.max(80, w - margin * 2);
 
-      stateRef.current.obstacles.push({
-        id: Date.now() + Math.random(),
+      s.obstacles.push({
+        id: Math.random(),
         x,
-        y: -60,
-        width: type === "gate" ? 140 : type === "fuel" ? 36 : 48,
-        height: type === "gate" ? 24 : type === "fuel" ? 36 : 48,
+        y: -70,
+        width: type === "gate" ? 136 : type === "fuel" ? 34 : type === "container" ? 54 : 52,
+        height: type === "gate" ? 22 : type === "fuel" ? 34 : type === "container" ? 28 : 44,
         type,
+        color: type === "container" ? CONTAINER_COLORS[Math.floor(Math.random() * CONTAINER_COLORS.length)] : undefined,
         passed: false,
+        nearMissed: false,
         collected: false,
+        bobPhase: Math.random() * Math.PI * 2,
       });
 
-      // Frequency scales with speed
-      const gap = Math.max(140, 240 - stateRef.current.speed * 3);
-      stateRef.current.nextObstacleY = -gap;
+      const gap = Math.max(125, 225 - s.speed * 3.1);
+      s.nextObstacleY = -gap;
     };
 
     const render = (time: number) => {
-      const dt = Math.min((time - stateRef.current.lastTime) / 1000, 0.1);
+      const rawDt = Math.min((time - stateRef.current.lastTime) / 1000, 0.06);
       stateRef.current.lastTime = time;
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      ctx.save();
-      ctx.scale(dpr, dpr);
+      const s = stateRef.current;
+      const fx = fxRef.current;
+      const dt = fx.step(rawDt);
 
-      const w = stateRef.current.screenW;
-      const h = stateRef.current.screenH;
+      const w = s.screenW;
+      const h = s.screenH;
+      const dpr = s.dpr;
 
-      // Update gameplay physics if PLAYING
-      if (stateRef.current.isPlaying) {
-        // Boost mechanic
-        if (keysRef.current.boost) {
-          stateRef.current.ecoBoost = Math.min(5, stateRef.current.ecoBoost + dt * 2);
+      // Determine Sea Trial phase from distance
+      const phase = s.distance < 900 ? 0 : s.distance < 2100 ? 1 : 2; // 0: Bay, 1: Open Sea, 2: Night Radar
+
+      if (s.isPlaying && dt > 0) {
+        if (s.invulnTimer > 0) s.invulnTimer = Math.max(0, s.invulnTimer - dt);
+
+        // Eco-Turbo boost energy logic
+        if (keysRef.current.boost && s.turboCharge > 1) {
+          if (!s.isBoosting) {
+            gameAudio.playPowerup();
+          }
+          s.isBoosting = true;
+          s.turboCharge = Math.max(0, s.turboCharge - dt * 26);
         } else {
-          stateRef.current.ecoBoost = Math.max(0, stateRef.current.ecoBoost - dt * 2.5);
+          s.isBoosting = false;
+          s.turboCharge = Math.min(100, s.turboCharge + dt * 5.5);
         }
 
-        const targetSpeed = 16 + (stateRef.current.ecoBoost > 0 ? 12 : 0) + (stateRef.current.distance / 1200);
-        stateRef.current.speed += (targetSpeed - stateRef.current.speed) * dt * 2;
-        const currentSpeed = stateRef.current.speed;
+        const baseCruise = 17 + Math.min(13, s.distance / 320);
+        const targetSpeed = baseCruise + (s.isBoosting ? 13 : 0);
+        s.speed += (targetSpeed - s.speed) * Math.min(1, dt * 4.5);
+        const currentSpeed = s.speed;
 
-        // Steering
-        const steerSpeed = (180 + currentSpeed * 4) * dt;
-        let targetAngle = 0;
-        if (keysRef.current.left) {
-          stateRef.current.shipX -= steerSpeed;
-          targetAngle = -0.16;
+        // Smooth agile steering (Keyboard + Drag)
+        const maxSteerVel = 280 + currentSpeed * 5;
+        let desiredVx = 0;
+        if (keysRef.current.left) desiredVx = -maxSteerVel;
+        else if (keysRef.current.right) desiredVx = maxSteerVel;
+        else if (s.pointerTargetX !== null) {
+          const diff = s.pointerTargetX - s.shipX;
+          desiredVx = Math.max(-maxSteerVel, Math.min(maxSteerVel, diff * 7.5));
         }
-        if (keysRef.current.right) {
-          stateRef.current.shipX += steerSpeed;
-          targetAngle = 0.16;
-        }
 
-        stateRef.current.shipAngle += (targetAngle - stateRef.current.shipAngle) * dt * 10;
-        stateRef.current.shipX = Math.max(45, Math.min(w - 45, stateRef.current.shipX));
-        stateRef.current.shipY = h - 90;
+        s.shipVx += (desiredVx - s.shipVx) * Math.min(1, dt * 13);
+        s.shipX += s.shipVx * dt;
+        s.shipX = Math.max(44, Math.min(w - 44, s.shipX));
+        s.shipY = h - 96;
 
-        // Forward motion
-        const scrollDist = currentSpeed * 18 * dt;
-        stateRef.current.waterOffset = (stateRef.current.waterOffset + scrollDist) % 80;
-        stateRef.current.distance += scrollDist * 0.4;
+        const targetAngle = (s.shipVx / maxSteerVel) * 0.24;
+        s.shipAngle += (targetAngle - s.shipAngle) * Math.min(1, dt * 11);
 
-        // Wake particles
-        if (Math.random() < 0.7) {
-          stateRef.current.wakeParticles.push({
-            x: stateRef.current.shipX + (Math.random() - 0.5) * 12,
-            y: stateRef.current.shipY + 36,
-            vx: (Math.random() - 0.5) * 15,
-            vy: scrollDist * 0.4,
-            radius: 3 + Math.random() * 4,
-            alpha: 0.8,
-          });
+        // Forward scroll
+        const scrollDist = currentSpeed * 18.5 * dt;
+        s.waterOffset = (s.waterOffset + scrollDist) % 72;
+        s.distance += scrollDist * 0.38;
+
+        // Twin-screw & Kelvin V-wake foam emission (capped for 60fps performance)
+        if (s.wakeParticles.length < 95) {
+          const sternY = s.shipY + 34;
+          s.wakeParticles.push(
+            {
+              x: s.shipX - 7 + (Math.random() - 0.5) * 4,
+              y: sternY,
+              vx: -28 - Math.random() * 20,
+              vy: scrollDist * 0.48,
+              radius: 2.5 + Math.random() * 2.5,
+              alpha: s.isBoosting ? 0.9 : 0.65,
+            },
+            {
+              x: s.shipX + 7 + (Math.random() - 0.5) * 4,
+              y: sternY,
+              vx: 28 + Math.random() * 20,
+              vy: scrollDist * 0.48,
+              radius: 2.5 + Math.random() * 2.5,
+              alpha: s.isBoosting ? 0.9 : 0.65,
+            }
+          );
         }
 
         // Spawn obstacles
-        stateRef.current.nextObstacleY += scrollDist;
-        if (stateRef.current.nextObstacleY >= 0) {
+        s.nextObstacleY += scrollDist;
+        if (s.nextObstacleY >= 0) {
           spawnObstacle();
         }
 
-        // Update obstacles & collisions
-        const shipBox = {
-          x: stateRef.current.shipX - 18,
-          y: stateRef.current.shipY - 32,
-          w: 36,
-          h: 68,
-        };
-
+        // Collision & Near-Miss detection
+        const shipHalfW = 16;
+        const shipHalfH = 32;
         const activeObstacles: Obstacle[] = [];
-        for (const obs of stateRef.current.obstacles) {
+
+        for (const obs of s.obstacles) {
           obs.y += scrollDist;
 
-          // Gate passing logic
-          if (obs.type === "gate" && !obs.passed && obs.y > shipBox.y) {
+          // 1. Speed Radar Gate
+          if (obs.type === "gate" && !obs.passed && obs.y > s.shipY - 12) {
             obs.passed = true;
-            const distToCenter = Math.abs(stateRef.current.shipX - obs.x);
+            const distToCenter = Math.abs(s.shipX - obs.x);
             if (distToCenter < obs.width / 2) {
-              // Scored gate!
-              stateRef.current.combo++;
-              const pts = 250 + stateRef.current.combo * 50;
-              stateRef.current.score += pts;
-              gameAudio.playCombo(stateRef.current.combo);
+              s.combo += 1;
+              s.maxCombo = Math.max(s.maxCombo, s.combo);
+              const mult = Math.min(5, 1 + Math.floor(s.combo / 2));
+              const pts = 260 * mult;
+              s.score += pts;
+              s.turboCharge = Math.min(100, s.turboCharge + 18);
+              gameAudio.playCombo(Math.min(8, s.combo));
+              fx.addRing(obs.x, obs.y, 75, "#4ade80", { lineWidth: 3 });
+              fx.addPopup(s.shipX, s.shipY - 46, `GATE x${mult} +${pts}`, "#4ade80", {
+                subtext: `${s.combo}연속 게이트 돌파`,
+              });
+            } else {
+              s.combo = 0;
             }
           }
 
-          // Fuel collection
+          // 2. Eco-Fuel Cell
           if (obs.type === "fuel" && !obs.collected) {
-            const dist = Math.hypot(stateRef.current.shipX - obs.x, stateRef.current.shipY - obs.y);
-            if (dist < 42) {
+            const dist = Math.hypot(s.shipX - obs.x, s.shipY - obs.y);
+            if (dist < 44) {
               obs.collected = true;
-              stateRef.current.score += 200;
-              stateRef.current.ecoBoost = 4;
-              gameAudio.playPop();
+              s.score += 220;
+              s.turboCharge = Math.min(100, s.turboCharge + 42);
+              gameAudio.playPickup();
+              fx.addRing(obs.x, obs.y, 50, "#38bdf8", { lineWidth: 2.5 });
+              fx.burstSparks(obs.x, obs.y, 14, ["#34d399", "#38bdf8", "#ffffff"], { gravity: 0, speedMax: 160 });
+              fx.addPopup(obs.x, obs.y - 20, "ECO FUEL +42%", "#34d399", { scale: 0.95 });
             }
           }
 
-          // Obstacle collision (reef / container)
+          // 3. Hazards (Floating Container / Reef)
           if ((obs.type === "container" || obs.type === "reef") && !obs.passed) {
-            const collision =
-              shipBox.x < obs.x + obs.width / 2 &&
-              shipBox.x + shipBox.w > obs.x - obs.width / 2 &&
-              shipBox.y < obs.y + obs.height / 2 &&
-              shipBox.y + shipBox.h > obs.y - obs.height / 2;
+            const dx = Math.abs(s.shipX - obs.x);
+            const dy = Math.abs(s.shipY - obs.y);
+            const hitW = shipHalfW + obs.width / 2 - 4;
+            const hitH = shipHalfH + obs.height / 2 - 4;
 
-            if (collision) {
+            if (dx < hitW && dy < hitH) {
               obs.passed = true;
-              stateRef.current.hullLife -= 1;
-              stateRef.current.speed = Math.max(10, stateRef.current.speed - 8);
-              stateRef.current.combo = 0;
-              gameAudio.playError();
 
-              if (stateRef.current.hullLife <= 0) {
-                handleGameOver();
-                break;
+              // Eco-Turbo Shield smashes floating containers!
+              if (s.isBoosting && obs.type === "container") {
+                obs.collected = true;
+                s.score += 320;
+                gameAudio.playSlice();
+                fx.triggerShake(6, 0.16);
+                fx.burstSparks(obs.x, obs.y, 24, [obs.color || "#f97316", "#fde047", "#ffffff"], {
+                  gravity: 80,
+                  speedMax: 260,
+                });
+                fx.addPopup(obs.x, obs.y - 16, "TURBO SMASH +320!", "#38bdf8", { scale: 1.08 });
+              } else if (s.invulnTimer <= 0) {
+                s.hullLife -= 1;
+                s.invulnTimer = 1.35;
+                s.speed = Math.max(11, s.speed - 9);
+                s.combo = 0;
+                gameAudio.playBomb();
+                fx.triggerShake(11, 0.3);
+                fx.triggerFlash("#ef4444", 0.32);
+                fx.triggerHitStop(0.05);
+                fx.burstSparks(obs.x, obs.y, 22, ["#f87171", "#fbbf24", "#ffffff"], { gravity: 40, speedMax: 240 });
+                fx.addPopup(s.shipX, s.shipY - 40, "선체 충돌!", "#f87171", { subtext: `내구도 ${s.hullLife}/3` });
+
+                if (s.hullLife <= 0) {
+                  handleGameOver();
+                  break;
+                }
               }
+            } else if (!obs.nearMissed && obs.y > s.shipY + 10 && dy < hitH + 34 && dx < hitW + 28) {
+              // NEAR MISS bonus!
+              obs.nearMissed = true;
+              s.nearMissCount += 1;
+              s.score += 180;
+              s.turboCharge = Math.min(100, s.turboCharge + 22);
+              gameAudio.playNearMiss();
+              fx.addPopup(s.shipX, s.shipY - 36, "NEAR MISS +180!", "#22d3ee", {
+                subtext: "터보 +22%",
+                scale: 0.96,
+              });
             }
           }
 
-          if (obs.y < h + 100 && !obs.collected) {
+          if (obs.y < h + 110 && !obs.collected) {
             activeObstacles.push(obs);
           }
         }
-        stateRef.current.obstacles = activeObstacles;
+        s.obstacles = activeObstacles;
 
-        // Continuous score for distance
-        stateRef.current.score += dt * currentSpeed * 1.5;
+        // Continuous distance scoring
+        const scoreMult = 1 + Math.min(4, Math.floor(s.combo / 2)) * 0.25;
+        s.score += dt * currentSpeed * 1.9 * scoreMult;
 
-        // Sync states for React UI
-        setScore(Math.floor(stateRef.current.score));
-        setDistanceMeters(Math.floor(stateRef.current.distance));
-        setSpeedKnots(Math.floor(currentSpeed));
-        setShipHullLife(stateRef.current.hullLife);
-        setEcoBoostTime(Math.ceil(stateRef.current.ecoBoost));
+        // Throttled React HUD sync (~12fps instead of 60fps!)
+        if (time - s.lastHudSync > 85) {
+          s.lastHudSync = time;
+          setScore(Math.floor(s.score));
+          setDistanceMeters(Math.floor(s.distance));
+          setSpeedKnots(Math.floor(currentSpeed));
+          setShipHullLife(s.hullLife);
+          setTurboCharge(Math.round(s.turboCharge));
+          setCombo(s.combo);
+          setSeaStageName(phase === 0 ? "영암만 출항 수로" : phase === 1 ? "외해 고속 시운전" : "야간 레이더 항해");
+        }
       }
 
-      // --- RENDERING ---
-      // 1. Deep Ocean Background
-      const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
-      oceanGrad.addColorStop(0, "#082f49"); // deep navy
-      oceanGrad.addColorStop(1, "#0284c7"); // bright azure
-      ctx.fillStyle = oceanGrad;
-      ctx.fillRect(0, 0, w, h);
+      // ---------------- RENDERING ----------------
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const shake = fx.getShakeOffset();
+      ctx.translate(shake.x, shake.y);
 
-      // Sea wave ripples
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = 1.5;
+      // 1. Dynamic Ocean Backdrop per Sea Phase
+      const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
+      if (phase === 0) {
+        oceanGrad.addColorStop(0, "#082f49");
+        oceanGrad.addColorStop(0.55, "#0369a1");
+        oceanGrad.addColorStop(1, "#0284c7");
+      } else if (phase === 1) {
+        oceanGrad.addColorStop(0, "#0b1e3b");
+        oceanGrad.addColorStop(0.55, "#0f3d6e");
+        oceanGrad.addColorStop(1, "#0369a1");
+      } else {
+        oceanGrad.addColorStop(0, "#030917");
+        oceanGrad.addColorStop(0.6, "#081c36");
+        oceanGrad.addColorStop(1, "#0c2d4d");
+      }
+      ctx.fillStyle = oceanGrad;
+      ctx.fillRect(-16, -16, w + 32, h + 32);
+
+      // Animated Swell Wave Lines
+      ctx.strokeStyle = phase === 2 ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.13)";
+      ctx.lineWidth = 1.4;
       const waveSpacing = 36;
-      for (let y = -waveSpacing + stateRef.current.waterOffset; y < h + waveSpacing; y += waveSpacing) {
+      for (let y = -waveSpacing + s.waterOffset; y < h + waveSpacing; y += waveSpacing) {
         ctx.beginPath();
-        for (let x = 0; x <= w; x += 30) {
-          const waveY = y + Math.sin((x + time * 0.08) * 0.04) * 4;
+        for (let x = 0; x <= w; x += 36) {
+          const waveY = y + Math.sin(x * 0.025 + time * 0.003 + y * 0.02) * 3.5;
           if (x === 0) ctx.moveTo(x, waveY);
           else ctx.lineTo(x, waveY);
         }
         ctx.stroke();
       }
 
-      // 2. Wake Particles
-      const nextParticles: WakeParticle[] = [];
-      for (const p of stateRef.current.wakeParticles) {
-        p.y += p.vy;
-        p.x += p.vx;
-        p.radius += 0.15;
-        p.alpha -= 0.02;
-
-        if (p.alpha > 0) {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha * 0.7})`;
-          ctx.fill();
-          nextParticles.push(p);
-        }
-      }
-      stateRef.current.wakeParticles = nextParticles;
-
-      // 3. Render Obstacles
-      for (const obs of stateRef.current.obstacles) {
+      // Turbo Speed Lines at viewport edges
+      if (s.isBoosting && s.isPlaying) {
         ctx.save();
-        ctx.translate(obs.x, obs.y);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 10; i++) {
+          const lx = i % 2 === 0 ? 12 + (i * 19) % 70 : w - 12 - ((i * 23) % 70);
+          const ly = ((time * 0.9 + i * 97) % (h + 120)) - 60;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly);
+          ctx.lineTo(lx, ly + 48);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 2. Wake Foam Particles
+      for (let i = s.wakeParticles.length - 1; i >= 0; i--) {
+        const p = s.wakeParticles[i];
+        p.y += p.vy * rawDt * 18;
+        p.x += p.vx * rawDt;
+        p.radius += rawDt * 10;
+        p.alpha -= rawDt * 1.35;
+        if (p.alpha <= 0) {
+          s.wakeParticles.splice(i, 1);
+          continue;
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fillStyle = s.isBoosting
+          ? `rgba(125, 211, 252, ${p.alpha * 0.72})`
+          : `rgba(224, 242, 254, ${p.alpha * 0.58})`;
+        ctx.fill();
+      }
+
+      // 3. Render Obstacles & Targets
+      for (const obs of s.obstacles) {
+        ctx.save();
+        const bob = Math.sin(time * 0.004 + obs.bobPhase) * 2.5;
+        ctx.translate(obs.x, obs.y + bob);
 
         if (obs.type === "container") {
-          // Floating 40ft Shipping Container
-          ctx.fillStyle = "#e11d48"; // vibrant shipping red
+          // Water ripple under floating container
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(-obs.width / 2 - 4, -obs.height / 2 - 4, obs.width + 8, obs.height + 8);
+
+          // 40ft Corrugated Container
+          ctx.fillStyle = obs.color || "#dc2626";
           ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
-          ctx.strokeStyle = "#881337";
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
           ctx.lineWidth = 2;
           ctx.strokeRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
 
-          // Container corrugated lines
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+          // Corrugation ribs
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
           ctx.lineWidth = 1;
-          for (let cx = -obs.width / 2 + 8; cx < obs.width / 2; cx += 8) {
+          for (let cx = -obs.width / 2 + 7; cx < obs.width / 2 - 2; cx += 7) {
             ctx.beginPath();
             ctx.moveTo(cx, -obs.height / 2 + 2);
             ctx.lineTo(cx, obs.height / 2 - 2);
             ctx.stroke();
           }
 
-          // Warning hazard tag
-          ctx.fillStyle = "#fef08a";
-          ctx.fillRect(-8, -6, 16, 12);
+          // Top hazard plate
+          ctx.fillStyle = "#fde047";
+          ctx.fillRect(-10, -5, 20, 10);
+          ctx.fillStyle = "#0f172a";
+          ctx.font = getGameCanvasFont(7, "black");
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("40FT", 0, 0.5);
         } else if (obs.type === "reef") {
-          // Dangerous Submerged Reef Shoal
-          ctx.fillStyle = "#334155";
+          // Churning white foam ring around submerged rock
+          const foamR = obs.width * 0.62 + Math.sin(time * 0.006 + obs.bobPhase) * 3;
+          ctx.strokeStyle = "rgba(224, 242, 254, 0.5)";
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(-obs.width / 2, 0);
-          ctx.lineTo(-obs.width / 4, -obs.height / 2);
-          ctx.lineTo(obs.width / 4, -obs.height / 3);
-          ctx.lineTo(obs.width / 2, 0);
+          ctx.arc(0, 0, foamR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Multi-faceted volcanic rock
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.moveTo(-obs.width / 2, 4);
+          ctx.lineTo(-obs.width / 3, -obs.height / 2);
+          ctx.lineTo(obs.width / 5, -obs.height / 2 + 4);
+          ctx.lineTo(obs.width / 2, -2);
           ctx.lineTo(obs.width / 3, obs.height / 2);
-          ctx.lineTo(-obs.width / 3, obs.height / 2);
+          ctx.lineTo(-obs.width / 3, obs.height / 2 - 2);
           ctx.closePath();
           ctx.fill();
 
-          ctx.strokeStyle = "#64748b";
-          ctx.lineWidth = 2;
+          ctx.fillStyle = "#475569";
+          ctx.beginPath();
+          ctx.moveTo(-obs.width / 3, -obs.height / 2);
+          ctx.lineTo(obs.width / 5, -obs.height / 2 + 4);
+          ctx.lineTo(0, 2);
+          ctx.lineTo(-obs.width / 3, 4);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1.5;
           ctx.stroke();
-
-          // Reef foam
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
-          ctx.strokeRect(-obs.width / 2 - 4, -obs.height / 2 - 4, obs.width + 8, obs.height + 8);
         } else if (obs.type === "gate") {
-          // Speed Radar Measurement Gate (2 Green Navigation Buoys + Laser line)
           const halfSpan = obs.width / 2;
-
-          // Connecting Laser Gate
-          ctx.strokeStyle = obs.passed ? "rgba(74, 222, 128, 0.25)" : "rgba(74, 222, 128, 0.85)";
-          ctx.lineWidth = 3;
-          ctx.setLineDash([6, 6]);
+          // Laser Radar Beam
+          ctx.strokeStyle = obs.passed ? "rgba(74, 222, 128, 0.2)" : "rgba(74, 222, 128, 0.9)";
+          ctx.lineWidth = obs.passed ? 2 : 3.5;
+          ctx.setLineDash([7, 5]);
           ctx.beginPath();
           ctx.moveTo(-halfSpan, 0);
           ctx.lineTo(halfSpan, 0);
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Buoy Left
-          ctx.fillStyle = "#22c55e";
+          // Port & Starboard Beacons
+          const blink = Math.sin(time * 0.012) > 0;
+          [-halfSpan, halfSpan].forEach((bx) => {
+            ctx.fillStyle = "#064e3b";
+            ctx.beginPath();
+            ctx.arc(bx, 0, 11, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = blink && !obs.passed ? "#86efac" : "#22c55e";
+            ctx.beginPath();
+            ctx.arc(bx, 0, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          if (!obs.passed) {
+            ctx.fillStyle = "#dcfce7";
+            ctx.font = getGameCanvasFont(10, "bold", true);
+            ctx.textAlign = "center";
+            ctx.fillText("SPEED GATE", 0, -10);
+          }
+        } else if (obs.type === "fuel") {
+          // Glowing Eco-Fuel Orb
+          const pulse = 1 + Math.sin(time * 0.008) * 0.12;
+          const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 22 * pulse);
+          halo.addColorStop(0, "rgba(52, 211, 153, 0.85)");
+          halo.addColorStop(1, "rgba(52, 211, 153, 0)");
+          ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(-halfSpan, 0, 9, 0, Math.PI * 2);
+          ctx.arc(0, 0, 22 * pulse, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = "#ffffff";
+
+          ctx.fillStyle = "#10b981";
+          ctx.beginPath();
+          ctx.arc(0, 0, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ecfdf5";
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Buoy Right
-          ctx.beginPath();
-          ctx.arc(halfSpan, 0, 9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          // Gate Label
-          ctx.fillStyle = "#4ade80";
-          ctx.font = getGameCanvasFont(10, "bold", true);
-          ctx.textAlign = "center";
-          ctx.fillText("SPEED GATE", 0, -8);
-        } else if (obs.type === "fuel") {
-          // Eco-Fuel Canister
-          ctx.fillStyle = "#10b981";
-          ctx.beginPath();
-          ctx.arc(0, 0, 14, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-
-          // Zap icon symbol
+          // Bolt glyph
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
-          ctx.moveTo(-2, -7);
-          ctx.lineTo(4, -1);
+          ctx.moveTo(-1, -7);
+          ctx.lineTo(5, -1);
           ctx.lineTo(0, 0);
-          ctx.lineTo(3, 7);
-          ctx.lineTo(-4, 1);
-          ctx.lineTo(-1, 0);
+          ctx.lineTo(2, 7);
+          ctx.lineTo(-5, 1);
+          ctx.lineTo(0, 0);
           ctx.closePath();
           ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 4. Night Phase Volumetric Bow Searchlight Cone
+      if (phase === 2) {
+        ctx.save();
+        ctx.translate(s.shipX, s.shipY);
+        ctx.rotate(s.shipAngle);
+        const beam = ctx.createLinearGradient(0, -34, 0, -310);
+        beam.addColorStop(0, "rgba(186, 230, 253, 0.34)");
+        beam.addColorStop(1, "rgba(186, 230, 253, 0)");
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(-8, -32);
+        ctx.lineTo(-95, -310);
+        ctx.lineTo(95, -310);
+        ctx.lineTo(8, -32);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 5. Render HD Hyundai Samho VLCC Vessel
+      const blinkShip = s.invulnTimer > 0 && Math.floor(time / 80) % 2 === 0;
+      if (!blinkShip) {
+        ctx.save();
+        ctx.translate(s.shipX, s.shipY);
+        ctx.rotate(s.shipAngle);
+
+        // Kelvin Bow Wave V-lines
+        ctx.strokeStyle = "rgba(224, 242, 254, 0.55)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -38);
+        ctx.lineTo(-26, 20);
+        ctx.moveTo(0, -38);
+        ctx.lineTo(26, 20);
+        ctx.stroke();
+
+        // Hull shadow
+        ctx.fillStyle = "rgba(2, 6, 23, 0.4)";
+        ctx.beginPath();
+        ctx.moveTo(4, -36);
+        ctx.lineTo(20, -14);
+        ctx.lineTo(20, 32);
+        ctx.lineTo(-12, 32);
+        ctx.lineTo(-12, -14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Outer Steel Hull
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.moveTo(0, -40);
+        ctx.quadraticCurveTo(17, -26, 17, -8);
+        ctx.lineTo(17, 29);
+        ctx.lineTo(11, 34);
+        ctx.lineTo(-11, 34);
+        ctx.lineTo(-17, 29);
+        ctx.lineTo(-17, -8);
+        ctx.quadraticCurveTo(-17, -26, 0, -40);
+        ctx.closePath();
+        ctx.fill();
+
+        // Red anti-fouling bow waterline rim
+        ctx.strokeStyle = s.isBoosting ? "#38bdf8" : "#e11d48";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Main Deck Plating
+        ctx.fillStyle = "#0369a1";
+        ctx.fillRect(-13, -18, 26, 44);
+
+        // LNG Membrane Domes / Container Cargo Bays
+        ctx.fillStyle = "#f97316";
+        ctx.fillRect(-10, -15, 20, 9);
+        ctx.fillStyle = "#0284c7";
+        ctx.fillRect(-10, -3, 20, 9);
+        ctx.fillStyle = "#10b981";
+        ctx.fillRect(-10, 9, 20, 9);
+
+        // Aft White Superstructure Bridge
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(-12, 20, 24, 9);
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(-9, 22, 18, 3);
+
+        // Turbo Bow Energy Shield
+        if (s.isBoosting) {
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.9)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, -12, 34, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
         }
 
         ctx.restore();
       }
 
-      // 4. Render Ship (VLCC Container/Tanker)
-      ctx.save();
-      ctx.translate(stateRef.current.shipX, stateRef.current.shipY);
-      ctx.rotate(stateRef.current.shipAngle);
+      // World & Screen FX
+      fx.renderWorldFX(ctx);
+      fx.renderScreenFX(ctx, w, h);
 
-      // Ship Hull Drop Shadow
-      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-      ctx.beginPath();
-      ctx.roundRect(-16, -30, 32, 66, [14, 14, 4, 4]);
-      ctx.fill();
-
-      // Outer Hull (HD Deep Navy / Steel Grey)
-      ctx.fillStyle = "#0f172a";
-      ctx.beginPath();
-      ctx.moveTo(0, -36); // bow
-      ctx.lineTo(16, -18);
-      ctx.lineTo(16, 28);
-      ctx.lineTo(-16, 28);
-      ctx.lineTo(-16, -18);
-      ctx.closePath();
-      ctx.fill();
-
-      // Hull border & bulbous bow accent
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Deck Main Plate
-      ctx.fillStyle = "#0284c7";
-      ctx.fillRect(-12, -18, 24, 40);
-
-      // Deck Cargo Hatch Covers (HD Green / Orange blocks)
-      ctx.fillStyle = "#f97316";
-      ctx.fillRect(-9, -14, 18, 8);
-      ctx.fillRect(-9, -2, 18, 8);
-      ctx.fillRect(-9, 10, 18, 8);
-
-      // Bridge Deckhouse (aft)
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(-10, 20, 20, 7);
-      ctx.fillStyle = "#0284c7";
-      ctx.fillRect(-8, 22, 16, 2);
-
-      // Eco Turbo Glow Effect
-      if (stateRef.current.ecoBoost > 0) {
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, 28, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.restore();
-
-      ctx.restore(); // Restore DPR scaling
-
+      ctx.restore(); // end DPR + shake
       animId = requestAnimationFrame(render);
     };
 
@@ -557,138 +784,137 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
       cancelAnimationFrame(animId);
       ro.disconnect();
     };
-  }, []);
+  }, [handleGameOver]);
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-slate-950 font-hd select-none overflow-hidden text-white">
-      {/* Header HUD */}
-      <div className="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-800 shrink-0 z-10 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 bg-indigo-500/20 text-indigo-400 rounded-lg border border-indigo-500/30">
-            <Compass className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="text-xs font-black text-slate-100 flex items-center gap-1.5">
-              영암만 Sea Trial 시운전
-              <span className="text-[10px] px-1.5 py-0.2 bg-indigo-500/20 text-indigo-300 rounded font-bold">
-                쾌속 항해
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-400">
-              컨테이너·암초 회피 & 스피드 레이더 게이트 통과
-            </div>
+    <div className="relative w-full h-full flex flex-col bg-slate-950 font-hd select-none overflow-hidden text-white rounded-xl lg:rounded-2xl">
+      {/* Compact Header HUD */}
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-800 shrink-0 z-10 gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Compass className="w-4 h-4 text-sky-400 shrink-0" />
+          <div className="flex items-center gap-2 text-xs truncate">
+            <span className="font-black text-slate-100 whitespace-nowrap">영암만 Sea Trial</span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-sky-300 font-bold whitespace-nowrap">{seaStageName}</span>
+            {combo >= 2 && (
+              <>
+                <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline text-emerald-400 font-black whitespace-nowrap">
+                  {combo} COMBO
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4">
-          {/* Speed */}
-          <div className="flex items-center gap-1 bg-slate-800/80 px-2 py-1 rounded-md border border-slate-700">
+        <div className="flex items-center gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-1 text-cyan-300 font-black tabular-nums">
             <Gauge className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-xs font-black text-cyan-300">{speedKnots} KTS</span>
+            <span>{speedKnots} KTS</span>
           </div>
 
-          {/* Distance */}
-          <div className="hidden sm:flex items-center gap-1 bg-slate-800/80 px-2 py-1 rounded-md border border-slate-700">
-            <span className="text-[10px] text-slate-400 font-bold">항행:</span>
-            <span className="text-xs font-black text-emerald-300">{distanceMeters}m</span>
-          </div>
+          <span className="hidden sm:inline text-slate-400 font-bold tabular-nums">
+            {distanceMeters.toLocaleString()}m
+          </span>
 
-          {/* Hull Life */}
-          <div className="flex items-center gap-1 bg-slate-800/80 px-2 py-1 rounded-md border border-slate-700">
+          <div className="flex items-center gap-1" title="선체 내구도">
             <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
             <div className="flex gap-1">
-              {[1, 2, 3].map((heart) => (
+              {[1, 2, 3].map((hp) => (
                 <div
-                  key={heart}
-                  className={`w-2 h-3 rounded-xs ${
-                    heart <= shipHullLife ? "bg-rose-500 shadow-xs shadow-rose-500/50" : "bg-slate-700"
+                  key={hp}
+                  className={`w-2.5 h-3 rounded-xs transition-colors ${
+                    hp <= shipHullLife ? "bg-rose-500" : "bg-slate-700"
                   }`}
                 />
               ))}
             </div>
           </div>
 
-          {/* Score */}
-          <div className="flex items-center gap-1.5 bg-indigo-950/80 px-2.5 py-1 rounded-md border border-indigo-700">
+          <div className="flex items-center gap-1 bg-slate-800/90 px-2.5 py-1 rounded-lg border border-slate-700">
             <Award className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-xs sm:text-sm font-black text-amber-300">
-              {score.toLocaleString()}점
-            </span>
+            <span className="font-black text-amber-300 tabular-nums">{score.toLocaleString()}점</span>
           </div>
 
-          {/* Mute */}
           <button
             onClick={toggleSound}
-            className="p-1 text-slate-400 hover:text-white transition-colors"
+            className="p-1.5 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            title={isMuted ? "소리 켜기" : "음소거"}
           >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
           </button>
         </div>
       </div>
 
-      {/* Main Canvas Container (100% Flex, responsive fit) */}
+      {/* Main Canvas Viewport */}
       <div ref={mountRef} className="relative flex-1 w-full min-h-0 overflow-hidden bg-slate-900">
-        <canvas ref={canvasRef} className="absolute inset-0 block w-full h-full" />
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerLeave={handleCanvasPointerUp}
+          className="absolute inset-0 block w-full h-full touch-none cursor-ew-resize"
+        />
 
         {/* READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center mb-3 text-indigo-400 shadow-lg">
-              <Compass className="w-8 h-8" />
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
+            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-3 text-sky-400 shadow-lg">
+              <Compass className="w-6 h-6" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-2">
-              영암만 Sea Trial 실해역 시운전
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
+              실해역 시운전 항해
             </h3>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-4 leading-relaxed">
-              신조선 VLCC의 최고 속력 테스트! 부유 컨테이너와 암초를 날렵하게 피하고,
-              녹색 스피드 측정 게이트를 정중앙으로 통과하여 연속 콤보 보너스를 획득하세요.
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              장애물을 피해 녹색 레이더 게이트를 통과하며 최대한 멀리 항해하세요.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400 mb-6 bg-slate-900/90 px-4 py-2.5 rounded-xl border border-slate-800">
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-slate-200">
-                  ← / →
-                </span>
-                <span>조타 방향키</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-sky-400 mb-0.5">←/→ · A/D · 드래그</div>
+                <div className="text-xs font-bold text-white">좌우 조타</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">암초·컨테이너 회피</div>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-slate-200">
-                  스페이스바
-                </span>
-                <span>터보 가속</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-amber-400 mb-0.5">아슬아슬 통과</div>
+                <div className="text-xs font-bold text-white">니어미스 보너스</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">가깝게 스치면 가점+충전</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-cyan-400 mb-0.5">Spacebar</div>
+                <div className="text-xs font-bold text-white">에코 터보 실드</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">컨테이너 정면 격파 가능</div>
               </div>
             </div>
 
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2"
+              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-white" />
-              시운전 출항하기
+              시운전 출항
             </button>
           </div>
         )}
 
         {/* GAMEOVER Overlay */}
         {gameState === "GAMEOVER" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-4 text-center z-20 animate-in fade-in zoom-in-95">
+          <div className="absolute inset-0 bg-slate-950/88 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in zoom-in-95">
             <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center mb-2 text-amber-400">
               <Award className="w-8 h-8" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              시운전 작전 종료
-            </h3>
-            <div className="text-2xl sm:text-3xl font-black text-amber-300 mb-2">
-              최종 점수: {score.toLocaleString()}점
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">시운전 작전 종료</h3>
+            <div className="text-2xl sm:text-3xl font-black text-amber-300 mb-2 tabular-nums">
+              {score.toLocaleString()}점
             </div>
-            <p className="text-xs text-slate-300 max-w-sm mb-5">
-              항행 거리: <span className="font-bold text-emerald-400">{distanceMeters}m</span> |
-              월간 최고 기록에 등록되었습니다.
+            <p className="text-xs text-slate-300 mb-5 tabular-nums">
+              항행 거리 {distanceMeters.toLocaleString()}m · 최대 {stateRef.current.maxCombo}콤보 · 아슬아슬 회피 {stateRef.current.nearMissCount}회
             </p>
 
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2"
+              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               다시 출항하기
@@ -697,39 +923,52 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
         )}
       </div>
 
-      {/* On-screen Mobile/Touch Controls */}
-      <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-t border-slate-800 shrink-0 z-10 gap-2">
-        <div className="flex gap-2">
+      {/* Bottom Controls + Eco-Turbo Energy Meter */}
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-t border-slate-800 shrink-0 z-10 gap-3">
+        <div className="flex gap-1.5">
           <button
             onPointerDown={() => (keysRef.current.left = true)}
             onPointerUp={() => (keysRef.current.left = false)}
             onPointerLeave={() => (keysRef.current.left = false)}
-            className="w-12 h-10 bg-slate-800 active:bg-slate-700 hover:bg-slate-750 border border-slate-700 rounded-lg flex items-center justify-center text-slate-300 active:scale-95 transition-transform"
+            className="w-11 h-9 bg-slate-800 active:bg-slate-700 border border-slate-700 rounded-lg flex items-center justify-center text-slate-200 active:scale-95 transition-transform cursor-pointer"
+            title="좌현 조타"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
           </button>
           <button
             onPointerDown={() => (keysRef.current.right = true)}
             onPointerUp={() => (keysRef.current.right = false)}
             onPointerLeave={() => (keysRef.current.right = false)}
-            className="w-12 h-10 bg-slate-800 active:bg-slate-700 hover:bg-slate-750 border border-slate-700 rounded-lg flex items-center justify-center text-slate-300 active:scale-95 transition-transform"
+            className="w-11 h-9 bg-slate-800 active:bg-slate-700 border border-slate-700 rounded-lg flex items-center justify-center text-slate-200 active:scale-95 transition-transform cursor-pointer"
+            title="우현 조타"
           >
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="text-center text-[11px] text-slate-400 hidden sm:block">
-          키보드 [A/D] 또는 방향키로 조타 · [Space] 에코 터보 부스터
+        {/* Turbo Energy Bar */}
+        <div className="flex-1 max-w-xs hidden sm:flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px] font-bold">
+            <span className="text-cyan-300">에코 터보 실드 에너지</span>
+            <span className="text-slate-300 tabular-nums">{turboCharge}%</span>
+          </div>
+          <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+            <div
+              className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-100"
+              style={{ width: `${turboCharge}%` }}
+            />
+          </div>
         </div>
 
         <button
           onPointerDown={() => (keysRef.current.boost = true)}
           onPointerUp={() => (keysRef.current.boost = false)}
           onPointerLeave={() => (keysRef.current.boost = false)}
-          className="px-4 h-10 bg-cyan-600 active:bg-cyan-500 hover:bg-cyan-550 border border-cyan-500 rounded-lg flex items-center gap-1.5 text-white font-black text-xs active:scale-95 transition-transform"
+          disabled={turboCharge <= 0}
+          className="px-4 h-9 bg-cyan-600 hover:bg-cyan-500 active:bg-cyan-400 disabled:opacity-40 border border-cyan-400/50 rounded-lg flex items-center gap-1.5 text-slate-950 font-black text-xs active:scale-95 transition-transform cursor-pointer whitespace-nowrap"
         >
-          <Zap className="w-4 h-4 fill-white" />
-          터보 부스터 {ecoBoostTime > 0 ? `(${ecoBoostTime}s)` : ""}
+          <Zap className="w-4 h-4 fill-current" />
+          터보 부스트 (Space)
         </button>
       </div>
     </div>

@@ -9,6 +9,7 @@ import {
   Zap,
   AlertCircle,
   Gamepad2,
+  FileText,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { auth } from "../lib/firebase";
@@ -19,12 +20,14 @@ interface HeaderProps {
   onNewTask: () => void;
   onOpenAdmin: () => void;
   onOpenGames?: () => void;
+  onOpenReport?: () => void;
 }
 
 export default function Header({
   onNewTask,
   onOpenAdmin,
   onOpenGames,
+  onOpenReport,
 }: HeaderProps) {
   const { syncStatus, searchQuery, setSearchQuery, tasks, addToast } =
     useAppStore();
@@ -119,10 +122,20 @@ export default function Header({
           <Download className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
           <span className="hidden xl:inline">다운로드</span>
         </button>
+        {onOpenReport && (
+          <button
+            onClick={onOpenReport}
+            className="bg-[#0A2540] hover:bg-[#13385e] text-white active:scale-95 p-1.5 xl:px-3 xl:py-1.5 rounded-[8px] xl:rounded-full text-[13px] font-bold flex items-center justify-center gap-1.5 transition-all shadow-sm shrink-0 whitespace-nowrap cursor-pointer"
+            title="AI 보고서 생성"
+          >
+            <FileText className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <span className="hidden xl:inline">AI 보고서</span>
+          </button>
+        )}
         {onOpenGames && (
           <button
             onClick={onOpenGames}
-            className="bg-[#FF9500] hover:bg-[#FF8A00] text-white active:scale-95 p-1.5 xl:px-3 xl:py-1.5 rounded-[8px] xl:rounded-full text-[13px] font-bold flex items-center justify-center gap-1.5 transition-all shadow-sm shrink-0"
+            className="bg-[#FF9500] hover:bg-[#FF8A00] text-white active:scale-95 p-1.5 xl:px-3 xl:py-1.5 rounded-[8px] xl:rounded-full text-[13px] font-bold flex items-center justify-center gap-1.5 transition-all shadow-sm shrink-0 whitespace-nowrap cursor-pointer"
           >
             <Gamepad2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
             <span className="hidden xl:inline">미니게임</span>

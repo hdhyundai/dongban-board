@@ -3,6 +3,7 @@ import { Play, RotateCcw, Volume2, VolumeX, ArrowLeftRight, Award, AlertTriangle
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
 
 interface GoliathTurnoverGameProps {
   onFinish: (score: number) => void;
@@ -11,6 +12,7 @@ interface GoliathTurnoverGameProps {
 export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fxRef = useRef<CanvasFXManager>(new CanvasFXManager());
 
   const [gameState, setGameState] = useState<"READY" | "PLAYING" | "GAMEOVER" | "SUCCESS">("READY");
   const [score, setScore] = useState(0);
@@ -67,6 +69,7 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
     stateRef.current.overloadCount = 0;
     stateRef.current.smoothnessScore = 1400;
     stateRef.current.lastTime = performance.now();
+    fxRef.current.reset();
 
     setGameState("PLAYING");
     setScore(0);
@@ -111,7 +114,10 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
       if (k === "a") controlRef.current.h1Down = true;
       if (k === "w" || k === "e") controlRef.current.h2Up = true;
       if (k === "s" || k === "d") controlRef.current.h2Down = true;
-      if (e.code === "Space" || e.key === " ") controlRef.current.dualDown = true;
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        controlRef.current.dualDown = true;
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
@@ -119,7 +125,10 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
       if (k === "a") controlRef.current.h1Down = false;
       if (k === "w" || k === "e") controlRef.current.h2Up = false;
       if (k === "s" || k === "d") controlRef.current.h2Down = false;
-      if (e.code === "Space" || e.key === " ") controlRef.current.dualDown = false;
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        controlRef.current.dualDown = false;
+      }
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -137,18 +146,12 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
     if (!canvas || !container) return;
 
     let animId = 0;
+    let lastHudSync = 0;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(280, Math.floor(rect.height));
-
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-
+      if (rect.width < 60 || rect.height < 60) return;
+      const { w, h } = setupHiDPICanvas(canvas, rect.width, rect.height, 2);
       stateRef.current.screenW = w;
       stateRef.current.screenH = h;
     };
@@ -158,8 +161,10 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
     resize();
 
     const render = (time: number) => {
-      const dt = Math.min((time - stateRef.current.lastTime) / 1000, 0.08);
+      const rawDt = Math.min((time - stateRef.current.lastTime) / 1000, 0.06);
       stateRef.current.lastTime = time;
+      const fx = fxRef.current;
+      const dt = fx.step(rawDt);
 
       const s = stateRef.current;
       const c = controlRef.current;
@@ -171,7 +176,9 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.save();
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const shake = fx.getShakeOffset();
+      ctx.translate(shake.x, shake.y);
 
       // Update simulation if PLAYING
       if (s.isPlaying) {
@@ -183,8 +190,14 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
         // Hoist speeds
         const hoistSpeed = 95;
         if (c.dualDown) {
-          s.h1Y += hoistSpeed * dt * 0.9;
-          s.h2Y += hoistSpeed * dt * 0.9;
+          // Lower both hoists together and gently level their heights when approaching 180°
+          s.h1Y += hoistSpeed * dt * 0.95;
+          s.h2Y += hoistSpeed * dt * 0.95;
+          if (s.angle >= 170) {
+            const avgY = (s.h1Y + s.h2Y) / 2;
+            s.h1Y += (avgY - s.h1Y) * Math.min(1, dt * 4.5);
+            s.h2Y += (avgY - s.h2Y) * Math.min(1, dt * 4.5);
+          }
         } else {
           if (c.h1Up) s.h1Y -= hoistSpeed * dt;
           if (c.h1Down) s.h1Y += hoistSpeed * dt;
@@ -199,79 +212,124 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
         s.h2Y = Math.max(minY, Math.min(maxY, s.h2Y));
 
         // Differential height between the two hoists
-        // When H1 is higher than H2 (s.h2Y > s.h1Y), torque turns the block clockwise (0 -> 180)
         const deltaH = s.h2Y - s.h1Y;
 
         // Realistic Turnover Torque Dynamics
-        // 1. Driving torque from hoist differential
         const drivingTorque = (deltaH / 40) * 18.0;
-
-        // 2. Gravitational over-center effect: near 90°, gravity assists rotation past the center
         const rad = (s.angle * Math.PI) / 180;
         const gravityEffect = Math.sin(rad * 2) * 4.5;
 
-        // Net rotational acceleration
-        const targetAngVel = drivingTorque + (s.angle > 15 && s.angle < 165 ? gravityEffect : 0);
-        s.angularVelocity += (targetAngVel - s.angularVelocity * 2.5) * dt * 4;
+        // When lowering at ~180°, stabilize rotation cleanly toward 180°
+        if (c.dualDown && s.angle >= 172) {
+          const stabilize = (180 - s.angle) * 2.4;
+          s.angularVelocity += (stabilize - s.angularVelocity * 4.0) * dt * 4;
+        } else {
+          const targetAngVel = drivingTorque + (s.angle > 15 && s.angle < 165 ? gravityEffect : 0);
+          s.angularVelocity += (targetAngVel - s.angularVelocity * 2.5) * dt * 4;
+        }
 
-        // Update angle
+        // Update angle & damp velocity at physical end-stops
         s.angle += s.angularVelocity * dt;
-        s.angle = Math.max(0, Math.min(185, s.angle));
+        if (s.angle <= 0) {
+          s.angle = 0;
+          if (s.angularVelocity < 0) s.angularVelocity = 0;
+        } else if (s.angle >= 182) {
+          s.angle = 182;
+          if (s.angularVelocity > 0) s.angularVelocity = 0;
+        }
 
-        // 3. Dynamic Cable Tension Calculation (900T Total Load)
-        // Tension shifts between H1 and H2 based on tilt angle and angular acceleration
-        const tiltShift = Math.sin(rad) * 200 + (s.angularVelocity * 3.5);
+        // Dynamic Cable Tension Calculation (900T Total Load)
+        const tiltShift = Math.sin(rad) * 200 + s.angularVelocity * 3.2;
         const t1 = 450 + tiltShift;
         const t2 = 900 - t1;
 
         s.tension1 = Math.max(100, Math.min(880, Math.round(t1)));
         s.tension2 = Math.max(100, Math.min(880, Math.round(t2)));
 
-        // Overload alarm & check
+        // Overload alarm & sparks
         if (s.tension1 > 820 || s.tension2 > 820) {
           s.overloadCount += dt;
           s.smoothnessScore -= dt * 70;
+          if (Math.random() < 0.35) {
+            const sx = s.tension1 > 820 ? w / 2 - Math.max(70, w * 0.18) : w / 2 + Math.max(70, w * 0.18);
+            fx.burstSparks(sx, 68, 3, ["#ef4444", "#fbbf24", "#ffffff"], {
+              speedMin: 40,
+              speedMax: 130,
+              gravity: 220,
+            });
+            fx.triggerShake(2.5, 0.08);
+          }
           if (s.overloadCount > 4.0) {
+            fx.triggerShake(10, 0.3);
+            fx.triggerFlash("#ef4444", 0.3);
             handleGameOver(false);
           }
         } else {
           s.overloadCount = Math.max(0, s.overloadCount - dt * 2);
         }
 
-        // 4. Update Guidance Messages
-        if (s.angle < 80) {
-          setGuidanceMsg("주권(H1)을 올리고 보권(H2)을 내려 블록을 세우세요!");
-        } else if (s.angle < 168) {
-          setGuidanceMsg("사점 통과 완료! 180° 수평을 향해 계속 회전시키세요!");
-        } else {
-          setGuidanceMsg("★ 180° 반전 성공! [동시 하강]으로 도크 받침대에 부드럽게 안착시키세요!");
-        }
-
-        // 5. Landing / Touchdown Detection
-        // Keel blocks sit at Y = h - 45. The suspended block's bottom is around center + 30
+        // Landing / Touchdown Detection
         const blockCenterY = (s.h1Y + s.h2Y) / 2 + 25;
         const blockBottomY = blockCenterY + 20;
 
-        // When block is near 180° (within ±5.5°) and lowered close to the dock keel blocks:
         if (
           Math.abs(s.angle - 180) <= 5.5 &&
-          Math.abs(s.angularVelocity) < 3.5 &&
+          Math.abs(s.angularVelocity) < 6.0 &&
           blockBottomY >= h - 75
         ) {
+          fx.triggerShake(6, 0.25);
+          fx.triggerFlash("#34d399", 0.26);
+          fx.addRing(w / 2, h - 58, 120, "#34d399", { lineWidth: 4 });
+          fx.burstSparks(w / 2, h - 58, 28, ["#34d399", "#fbbf24", "#ffffff"], {
+            speedMin: 60,
+            speedMax: 210,
+            gravity: 160,
+          });
+          setCurrentAngle(+(s.angle.toFixed(1)));
           handleGameOver(true);
         }
 
-        // Update React states
-        setCurrentAngle(+(s.angle.toFixed(1)));
-        setHoist1Tension(s.tension1);
-        setHoist2Tension(s.tension2);
-        setTimeLeft(Math.max(0, Math.ceil(s.timeLeft)));
+        // Throttled React HUD Sync (~12fps instead of 60fps re-renders)
+        if (time - lastHudSync > 85) {
+          lastHudSync = time;
+          setCurrentAngle(+(s.angle.toFixed(1)));
+          setHoist1Tension(s.tension1);
+          setHoist2Tension(s.tension2);
+          setTimeLeft(Math.max(0, Math.ceil(s.timeLeft)));
+          if (s.angle < 80) {
+            setGuidanceMsg("주권(H1)을 올리고 보권(H2)을 내려 블록을 세우세요!");
+          } else if (s.angle < 168) {
+            setGuidanceMsg("사점 통과 완료! 180° 수평을 향해 계속 회전시키세요!");
+          } else {
+            setGuidanceMsg("★ 180° 반전 성공! [동시 하강]으로 도크 받침대에 부드럽게 안착시키세요!");
+          }
+        }
       }
 
       // --- RENDERING ---
-      // 1. Drydock Background
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, w, h);
+      // 1. Drydock Background with Industrial Overhead Lighting
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, "#09101f");
+      bgGrad.addColorStop(0.65, "#0f172a");
+      bgGrad.addColorStop(1, "#162238");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(-10, -10, w + 20, h + 20);
+
+      // Subtle drydock gantry floodlight cones
+      const beamGrad = ctx.createRadialGradient(w / 2, 56, 10, w / 2, h * 0.55, w * 0.55);
+      beamGrad.addColorStop(0, "rgba(250, 204, 21, 0.08)");
+      beamGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(0, 48, w, h - 48);
+
+      // Green Laser Touchdown Alignment Zone when block is at 180° ± 5.5°
+      if (Math.abs(s.angle - 180) <= 5.5) {
+        const alignGrad = ctx.createLinearGradient(0, h - 180, 0, h - 42);
+        alignGrad.addColorStop(0, "rgba(34, 197, 94, 0)");
+        alignGrad.addColorStop(1, "rgba(34, 197, 94, 0.22)");
+        ctx.fillStyle = alignGrad;
+        ctx.fillRect(w / 2 - 140, h - 180, 280, 138);
+      }
 
       // Dock floor
       const dockFloorY = h - 42;
@@ -435,6 +493,9 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
       ctx.font = getGameCanvasFont(9, "bold");
       ctx.fillText("목표: 180.0° 완착", w - 135, 120);
 
+      fx.renderWorldFX(ctx);
+      fx.renderScreenFX(ctx, w, h);
+
       ctx.restore(); // Restore DPR scale
 
       animId = requestAnimationFrame(render);
@@ -545,46 +606,41 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
 
         {/* READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
-            <div className="w-14 h-14 rounded-2xl bg-orange-500/20 border border-orange-500/30 flex items-center justify-center mb-3 text-orange-400 shadow-lg">
-              <ArrowLeftRight className="w-8 h-8" />
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
+            <div className="w-12 h-12 rounded-2xl bg-orange-500/20 border border-orange-500/30 flex items-center justify-center mb-3 text-orange-400 shadow-lg">
+              <ArrowLeftRight className="w-6 h-6" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-2">
-              골리앗 크레인 900T 메가블록 공중 턴오버
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
+              900T 메가블록 공중 턴오버
             </h3>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-4 leading-relaxed">
-              조선소 1200톤 골리앗 크레인의 주권(H1)과 보권(H2) 호이스트 고도차를 조절하여
-              거대 900톤 블록을 <strong>180.0° 뒤집은 후</strong>, 도크 바닥 반목에 부드럽게 안착시키세요.<br />
-              180° 근처에 도달하면 <strong>[동시 하강]</strong>을 눌러 도크 받침대에 터치다운합니다.
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              블록을 180° 뒤집은 뒤 바닥 반목에 안전하게 내려놓으세요.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400 mb-6 bg-slate-900/90 px-4 py-2.5 rounded-xl border border-slate-800">
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-cyan-300">
-                  Q / A
-                </span>
-                <span>주권(H1) 상승/하강</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-cyan-400 mb-0.5">Q/A (주권) · W/S (보권)</div>
+                <div className="text-xs font-bold text-white">높이 차로 180° 회전</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">주권 올리고 보권 내리면 회전</div>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-orange-300">
-                  W / S
-                </span>
-                <span>보권(H2) 상승/하강</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-rose-400 mb-0.5">와이어 하중 주의</div>
+                <div className="text-xs font-bold text-white">820T 초과 금지</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">급격히 돌리면 케이블 과부하</div>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-emerald-300">
-                  Spacebar
-                </span>
-                <span>동시 하강 안착</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">Space (동시 하강)</div>
+                <div className="text-xs font-bold text-white">180° 도달 후 안착</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">녹색 구역에 닿으면 즉시 완료</div>
               </div>
             </div>
 
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-orange-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-orange-600/30 transition-all flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-white" />
-              턴오버 권상 시작
+              턴오버 시작
             </button>
           </div>
         )}

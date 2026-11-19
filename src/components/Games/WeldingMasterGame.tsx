@@ -830,28 +830,41 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
 
         {/* START OVERLAY */}
         {!isPlaying && !stageComplete && !gameOver && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20 animate-in fade-in duration-200">
-            <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-2 text-amber-400 shadow-md">
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in duration-200">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-3 text-amber-400 shadow-md">
               <Flame className="w-6 h-6" />
             </div>
-            <h2 className="text-base sm:text-lg font-black text-white mb-1">
-              조선소 블록 {posDef.code} 그루브 용접 시뮬레이터
+            <h2 className="text-lg sm:text-xl font-black text-white mb-1">
+              {posDef.code} 그루브 아크 용접
             </h2>
-            <div className="text-xs text-amber-300 font-bold mb-2">
-              대상: {posDef.blockName} ({posDef.jointType})
-            </div>
-            <p className="text-slate-300 text-xs max-w-md mb-4 leading-relaxed font-normal">
-              단순히 선을 따라가는 것이 아니라, 마우스나 터치로 <strong>{posDef.technique}</strong>을
-              구사하며 그루브 양단 베벨을 메우세요.<br />
-              <span className="text-sky-300 font-semibold">{posDef.guideDesc}</span>
+            <p className="text-slate-300 text-xs sm:text-sm mb-4">
+              홈 안쪽을 좌우로 지그재그 채우며 끝까지 용접하세요.
             </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-amber-400 mb-0.5">마우스 · 터치 드래그</div>
+                <div className="text-xs font-bold text-white">아크 점화 & 진행</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">누른 상태로 홈 따라 이동</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-sky-400 mb-0.5">좌우 지그재그 위빙</div>
+                <div className="text-xs font-bold text-white">양쪽 벽면까지 채우기</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">직선으로만 가면 충진 부족</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">합격 기준</div>
+                <div className="text-xs font-bold text-white">진행 92% + 충진 75%</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">현재 자세: {posDef.technique}</div>
+              </div>
+            </div>
 
             <button
               onClick={() => startPosition(activeStageIdx)}
-              className="px-6 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-slate-950 font-black text-xs sm:text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-slate-950" />
-              {posDef.code} 위빙 아크 점화
+              {posDef.code} 용접 시작
             </button>
           </div>
         )}
@@ -927,19 +940,19 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         )}
       </div>
 
-      {/* Bottom Educational Weaving Guide Bar */}
+      {/* Bottom Concise Weaving Guide Bar */}
       <div className="px-3 py-2 bg-slate-900/95 border-t border-slate-800 flex items-center justify-between text-xs shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded font-bold text-slate-300 border border-slate-700">
-            용접 비법
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded font-bold text-amber-300 border border-slate-700 shrink-0">
+            {posDef.code}
           </span>
           <span className="text-[11px] text-slate-300 font-medium truncate">
-            {posDef.technique} — {posDef.guideDesc}
+            {posDef.technique} · 좌우로 넓게 채워 충진 75% 이상 달성
           </span>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-400">
-          <span>마우스 클릭/터치 드래그로 위빙</span>
+        <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-400 shrink-0">
+          <span>드래그로 위빙</span>
         </div>
       </div>
     </div>

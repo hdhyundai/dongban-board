@@ -3,7 +3,7 @@ import { X, Send, Mail } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { api } from "../../lib/api";
 import { formatDateForInput, generateTimeOptions } from "../../lib/utils";
-import { Task } from "../../types";
+import { Task, TaskStatus } from "../../types";
 import { TEAMS } from "../../lib/constants";
 interface TaskModalProps {
   isOpen: boolean;
@@ -44,6 +44,9 @@ export default function TaskModal({
   const [endTime, setEndTime] = useState(existingTask?.endTime || "17:00");
   const [description, setDescription] = useState(
     existingTask?.description || "",
+  );
+  const [status, setStatus] = useState<TaskStatus>(
+    existingTask?.status || "in_progress",
   );
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [emailContent, setEmailContent] = useState("");
@@ -129,6 +132,7 @@ export default function TaskModal({
       endTime,
       description,
       isFocus,
+      status,
       creatorEmail: existingTask?.creatorEmail || currentUser?.email || "",
     };
     const id = taskId || Date.now().toString();
@@ -184,20 +188,45 @@ export default function TaskModal({
               className="w-full bg-[#F5F5F7] border border-gray-300 rounded-[10px] px-3.5 py-2.5 text-[15px] font-bold focus:bg-white focus:border-[#007AFF] outline-none transition-all disabled:opacity-70 disabled:bg-gray-200"
               placeholder="일정 제목"
             />{" "}
-            <label className="flex items-center gap-1.5 cursor-pointer w-fit pl-1">
-              {" "}
-              <input
-                disabled={!isCreator}
-                type="checkbox"
-                checked={isFocus}
-                onChange={(e) => setIsFocus(e.target.checked)}
-                className="w-3.5 h-3.5 text-[#FF9500] rounded-[4px] border-gray-400 focus:ring-[#FF9500]"
-              />{" "}
-              <span className="text-[13px] font-bold text-[#1D1D1F] ">
-                이달의 포커스 업무로 강조
-              </span>{" "}
-            </label>{" "}
-          </div>{" "}
+            <div className="flex flex-wrap items-center justify-between gap-2 pl-1">
+              <label className="flex items-center gap-1.5 cursor-pointer w-fit">
+                <input
+                  disabled={!isCreator}
+                  type="checkbox"
+                  checked={isFocus}
+                  onChange={(e) => setIsFocus(e.target.checked)}
+                  className="w-3.5 h-3.5 text-[#FF9500] rounded-[4px] border-gray-400 focus:ring-[#FF9500]"
+                />
+                <span className="text-[13px] font-bold text-[#1D1D1F] ">
+                  이달의 포커스 업무로 강조
+                </span>
+              </label>
+
+              <div className="flex items-center gap-1 bg-[#F2F2F7] p-0.5 rounded-[8px] border border-gray-200">
+                {(
+                  [
+                    { value: "todo", label: "예정", active: "bg-white text-slate-700 shadow-xs" },
+                    { value: "in_progress", label: "진행중", active: "bg-white text-[#007AFF] shadow-xs" },
+                    { value: "completed", label: "완료", active: "bg-white text-emerald-700 shadow-xs" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={!isCreator}
+                    onClick={() => setStatus(opt.value)}
+                    className={`px-2.5 py-1 rounded-[6px] text-[11.5px] font-bold transition-all cursor-pointer disabled:cursor-default ${
+                      status === opt.value
+                        ? opt.active
+                        : "text-gray-500 hover:text-gray-800"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
           <div className="h-px w-full bg-gray-200 my-1"></div>{" "}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {" "}

@@ -1,34 +1,40 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Play, RotateCcw, Volume2, VolumeX, Waves, AlertTriangle, ShieldCheck, Sparkles, Gauge, Compass } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import {
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Waves,
+  AlertTriangle,
+  Sparkles,
+  Gauge,
+  Compass,
+} from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
+import { getGameCanvasFont } from "../../lib/gameFonts";
+import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
 
 interface DockWaterGameProps {
   onFinish: (score: number) => void;
 }
 
+type ValveKey = "bowPort" | "bowStbd" | "sternPort" | "sternStbd";
+
 export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fxRef = useRef<CanvasFXManager>(new CanvasFXManager());
 
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [gameOver, setGameOver] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [gameState, setGameState] = useState<"READY" | "PLAYING" | "GAMEOVER" | "SUCCESS">("READY");
   const [score, setScore] = useState(0);
-  const [waterLevel, setWaterLevel] = useState(0); // 0 to 100%
-  const [shipAngle, setShipAngle] = useState(0); // degrees tilt (-5 to +5)
-  const [phase, setPhase] = useState<1 | 2 | 3>(1); // 1: 선저 주수, 2: 기주 분리(Float-off), 3: 도크 개방
+  const [waterLevel, setWaterLevel] = useState(0);
+  const [shipAngle, setShipAngle] = useState(0);
+  const [phase, setPhase] = useState<1 | 2 | 3>(1);
   const [isMuted, setIsMuted] = useState(gameAudio.getMuted());
-  const [warningMsg, setWarningMsg] = useState("");
   const [surgeAlert, setSurgeAlert] = useState<string | null>(null);
 
-  // 4 Sluice Valves
-  const [valves, setValves] = useState<{
-    bowPort: boolean; // 선수 좌현
-    bowStbd: boolean; // 선수 우현
-    sternPort: boolean; // 선미 좌현
-    sternStbd: boolean; // 선미 우현
-  }>({
+  const [valves, setValves] = useState<Record<ValveKey, boolean>>({
     bowPort: false,
     bowStbd: false,
     sternPort: false,
@@ -36,17 +42,31 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
   });
 
   const stateRef = useRef({
+    isPlaying: false,
+    w: 720,
+    h: 380,
+    dpr: 1,
     waterLevel: 0,
-    angle: 0,
+    angle: 0, // +angle = tilted RIGHT (Starboard), -angle = tilted LEFT (Port)
     angularVelocity: 0,
     valves: { bowPort: false, bowStbd: false, sternPort: false, sternStbd: false },
     score: 0,
+    balanceStreak: 0,
     timeElapsed: 0,
-    nextSurgeTime: 3.5,
-    surgeSector: -1, // 0: Port surge, 1: Starboard surge
+    nextSurgeTime: 4.0,
+    surgeSector: -1, // 0: Left (Port) surge pushing RIGHT (+), 1: Right (Starboard) surge pushing LEFT (-)
     surgeTorque: 0,
-    userActionCount: 0,
-    waterParticles: [] as Array<{ x: number; y: number; vx: number; vy: number; life: number; color: string }>,
+    surgeActiveMsg: null as string | null,
+    waterParticles: [] as Array<{
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      life: number;
+      maxLife: number;
+      size: number;
+      color: string;
+    }>,
   });
 
   const toggleSound = () => {
@@ -54,62 +74,81 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
     setIsMuted(muted);
   };
 
-  const toggleValve = (key: "bowPort" | "bowStbd" | "sternPort" | "sternStbd") => {
-    if (!isPlaying || gameOver || success) return;
+  const toggleValve = useCallback((key: ValveKey) => {
+    if (!stateRef.current.isPlaying) return;
     gameAudio.playValveTurn();
-    stateRef.current.userActionCount++;
     setValves((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       stateRef.current.valves = next;
       return next;
     });
-  };
+  }, []);
+
+  const toggleAllValves = useCallback(() => {
+    if (!stateRef.current.isPlaying) return;
+    gameAudio.playValveTurn();
+    const cur = stateRef.current.valves;
+    const anyOpen = cur.bowPort || cur.bowStbd || cur.sternPort || cur.sternStbd;
+    const next = {
+      bowPort: !anyOpen,
+      bowStbd: !anyOpen,
+      sternPort: !anyOpen,
+      sternStbd: !anyOpen,
+    };
+    stateRef.current.valves = next;
+    setValves(next);
+  }, []);
 
   const startGame = () => {
-    gameAudio.playClick();
-    gameAudio.playValveTurn();
-    setIsPlaying(true);
-    setGameOver(false);
-    setSuccess(false);
+    gameAudio.playStart();
+    fxRef.current.reset();
+
+    // Start with 1 left + 1 right valve already open so water immediately flows evenly!
+    const initialValves = { bowPort: true, bowStbd: true, sternPort: false, sternStbd: false };
+    setValves(initialValves);
     setScore(0);
     setWaterLevel(0);
     setShipAngle(0);
     setPhase(1);
-    setWarningMsg("");
     setSurgeAlert(null);
-
-    const initialValves = { bowPort: false, bowStbd: false, sternPort: false, sternStbd: false };
-    setValves(initialValves);
+    setGameState("PLAYING");
 
     stateRef.current = {
+      ...stateRef.current,
+      isPlaying: true,
       waterLevel: 0,
       angle: 0,
       angularVelocity: 0,
       valves: initialValves,
       score: 0,
+      balanceStreak: 0,
       timeElapsed: 0,
-      nextSurgeTime: 3.5,
+      nextSurgeTime: 4.0,
       surgeSector: -1,
       surgeTorque: 0,
-      userActionCount: 0,
+      surgeActiveMsg: null,
       waterParticles: [],
     };
   };
 
-  // Keyboard shortcut handlers (1, 2, 3, 4)
+  // Keyboard shortcuts: 1-4 valves, Space toggle all
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isPlaying || gameOver || success) return;
+      if (!stateRef.current.isPlaying) return;
       if (e.key === "1") toggleValve("bowPort");
       else if (e.key === "2") toggleValve("bowStbd");
       else if (e.key === "3") toggleValve("sternPort");
       else if (e.key === "4") toggleValve("sternStbd");
+      else if (e.code === "Space") {
+        e.preventDefault();
+        toggleAllValves();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isPlaying, gameOver, success]);
+  }, [toggleValve, toggleAllValves]);
 
-  // Main simulation & render loop
+  // Persistent Simulation & Render Loop (never tears down on state changes!)
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = mountRef.current;
@@ -117,17 +156,15 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
 
     let animId = 0;
     let lastTime = performance.now();
+    let lastHudSync = 0;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(260, Math.floor(rect.height));
-
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
+      if (rect.width < 50 || rect.height < 50) return;
+      const { w, h, dpr } = setupHiDPICanvas(canvas, rect.width, rect.height, 2);
+      stateRef.current.w = w;
+      stateRef.current.h = h;
+      stateRef.current.dpr = dpr;
     };
 
     const ro = new ResizeObserver(() => resize());
@@ -135,169 +172,239 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
     resize();
 
     const render = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.08);
+      const rawDt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
+      const fx = fxRef.current;
+      const dt = fx.step(rawDt);
 
       const st = stateRef.current;
       const v = st.valves;
-      const rect = container.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
+      const { w, h, dpr } = st;
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      ctx.save();
-      ctx.scale(dpr, dpr);
+      const dockLeft = 48;
+      const dockRight = w - 48;
+      const dockBottom = h - 30;
+      const dockTop = 54;
+      const dockDepth = dockBottom - dockTop;
 
-      if (isPlaying && !gameOver && !success) {
+      if (st.isPlaying && dt > 0) {
         st.timeElapsed += dt;
 
-        // 1. Water Inflow calculation
-        let openCount = 0;
-        if (v.bowPort) openCount++;
-        if (v.bowStbd) openCount++;
-        if (v.sternPort) openCount++;
-        if (v.sternStbd) openCount++;
+        const portOpen = (v.bowPort ? 1 : 0) + (v.sternPort ? 1 : 0);
+        const stbdOpen = (v.bowStbd ? 1 : 0) + (v.sternStbd ? 1 : 0);
+        const openCount = portOpen + stbdOpen;
 
-        // Water level rises proportional to open valves
         if (openCount > 0) {
-          st.waterLevel = Math.min(100, st.waterLevel + openCount * 1.65 * dt);
+          st.waterLevel = Math.min(100, st.waterLevel + openCount * 1.95 * dt);
         }
-        setWaterLevel(Math.round(st.waterLevel));
 
-        // Phase update
-        let currentPhase: 1 | 2 | 3 = 1;
-        if (st.waterLevel < 40) currentPhase = 1; // 선저 안착 침수
-        else if (st.waterLevel < 78) currentPhase = 2; // 기주 분리 임계구간 (선박 부유 시작 - 최대 롤링 불안정)
-        else currentPhase = 3; // 도크 개방 수위 동기화
-        setPhase(currentPhase);
+        // Pressurized water jet spray droplets
+        const jetY = dockBottom - 20;
+        if (portOpen > 0 && st.waterParticles.length < 120) {
+          for (let k = 0; k < portOpen * 2; k++) {
+            st.waterParticles.push({
+              x: dockLeft + 18,
+              y: jetY + (Math.random() - 0.5) * 10,
+              vx: 105 + Math.random() * 85 * portOpen,
+              vy: -35 - Math.random() * 50,
+              life: 0.45 + Math.random() * 0.3,
+              maxLife: 0.75,
+              size: 2 + Math.random() * 2.4,
+              color: Math.random() < 0.4 ? "#e0f2fe" : "#38bdf8",
+            });
+          }
+        }
+        if (stbdOpen > 0 && st.waterParticles.length < 120) {
+          for (let k = 0; k < stbdOpen * 2; k++) {
+            st.waterParticles.push({
+              x: dockRight - 18,
+              y: jetY + (Math.random() - 0.5) * 10,
+              vx: -(105 + Math.random() * 85 * stbdOpen),
+              vy: -35 - Math.random() * 50,
+              life: 0.45 + Math.random() * 0.3,
+              maxLife: 0.75,
+              size: 2 + Math.random() * 2.4,
+              color: Math.random() < 0.4 ? "#e0f2fe" : "#38bdf8",
+            });
+          }
+        }
 
-        // 2. Dynamic Tidal Surge Trigger (Every 3.5 ~ 5 seconds)
-        // This ensures sitting idle with all 4 valves open WILL CAUSE AN ASYMMETRIC OVERTURNING SURGE!
+        const currentPhase: 1 | 2 | 3 =
+          st.waterLevel < 38 ? 1 : st.waterLevel < 76 ? 2 : 3;
+
+        // CORRECTED TIDAL SURGE PHYSICS:
+        // Left (Port) Surge (sector 0) pushes water FROM left wall -> pushes ship RIGHT (+torque)!
+        // Right (Starboard) Surge (sector 1) pushes water FROM right wall -> pushes ship LEFT (-torque)!
+        // To counter a LEFT surge (+), player opens RIGHT valves [2, 4] (-) or closes LEFT valves!
         if (st.timeElapsed >= st.nextSurgeTime) {
-          st.nextSurgeTime = st.timeElapsed + 3.5 + Math.random() * 2.0;
-          st.surgeSector = Math.random() < 0.5 ? 0 : 1; // 0: Port surge, 1: Starboard surge
-          st.surgeTorque = (st.surgeSector === 0 ? -1 : 1) * (2.8 + Math.random() * 1.4);
+          st.nextSurgeTime = st.timeElapsed + 4.2 + Math.random() * 2.0;
+          st.surgeSector = Math.random() < 0.5 ? 0 : 1;
+          st.surgeTorque = (st.surgeSector === 0 ? 1 : -1) * (2.5 + Math.random() * 1.1);
+          fx.triggerShake(4, 0.2);
+          gameAudio.playSplash();
 
-          setSurgeAlert(
+          const msg =
             st.surgeSector === 0
-              ? "⚡ 외해 조류 서지: [좌현 주수구] 수압 급상승! (반대편 밸브로 균형 조절)"
-              : "⚡ 외해 조류 서지: [우현 주수구] 수압 급상승! (반대편 밸브로 균형 조절)"
+              ? "좌현 수압 급상승 → 우현 밸브[2·4] 열어 균형 맞추기!"
+              : "우현 수압 급상승 ← 좌현 밸브[1·3] 열어 균형 맞추기!";
+          st.surgeActiveMsg = msg;
+          setSurgeAlert(msg);
+          fx.addPopup(
+            st.surgeSector === 0 ? dockLeft + 88 : dockRight - 88,
+            dockTop + 56,
+            st.surgeSector === 0 ? "좌현 수압 서지!" : "우현 수압 서지!",
+            "#fb7185",
+            { scale: 1.0 }
           );
         }
 
-        // Surge decays over 2.5 seconds
         if (Math.abs(st.surgeTorque) > 0.05) {
-          st.surgeTorque *= Math.pow(0.65, dt);
+          st.surgeTorque *= Math.pow(0.68, dt);
         } else {
           st.surgeTorque = 0;
-          if (surgeAlert) setSurgeAlert(null);
+          st.surgeSector = -1;
+          if (st.surgeActiveMsg) {
+            st.surgeActiveMsg = null;
+            setSurgeAlert(null);
+          }
         }
 
-        // 3. Torque & Inclinometer Dynamics
-        let netTorque = 0;
+        // Valve Torque: Left (Port) valves push RIGHT (+), Right (Starboard) valves push LEFT (-)
+        const portTorque = portOpen * 1.9;
+        const stbdTorque = stbdOpen * 1.9;
+        let netTorque = portTorque - stbdTorque + st.surgeTorque;
 
-        // Valve asymmetric inflows:
-        // Left valves (Port) push right (+roll); Right valves (Starboard) push left (-roll)
-        const portTorque = (v.bowPort ? 1.8 : 0) + (v.sternPort ? 1.8 : 0);
-        const stbdTorque = (v.bowStbd ? 1.8 : 0) + (v.sternStbd ? 1.8 : 0);
-        netTorque += (portTorque - stbdTorque);
-
-        // Add Tidal Surge push
-        netTorque += st.surgeTorque;
-
-        // Environmental hydrodynamic instability during float-off
         if (currentPhase === 2) {
-          netTorque += Math.sin(now * 0.003) * 1.5;
+          netTorque += Math.sin(now * 0.0028) * 1.05;
         }
 
-        // Keel block ground friction: when seated (< 35%), blocks limit rotation;
-        // When lifted off (> 40%), GM stability is delicate!
-        const blockFriction = st.waterLevel < 35 ? 0.35 : 1.1;
-        st.angularVelocity += netTorque * blockFriction * dt * 2.2;
-        st.angularVelocity *= Math.pow(0.88, dt * 60); // roll damping
-
+        const blockFriction = st.waterLevel < 35 ? 0.45 : 1.05;
+        st.angularVelocity += netTorque * blockFriction * dt * 1.95;
+        st.angularVelocity *= Math.pow(0.87, dt * 60);
         st.angle += st.angularVelocity * dt;
-        const currentAngle = +(st.angle.toFixed(1));
-        setShipAngle(currentAngle);
 
-        // Score based on staying level within green zone (±1.0°)
+        // Balance score & streak
         if (openCount > 0) {
           if (Math.abs(st.angle) <= 1.0) {
-            st.score += Math.round(dt * 220); // PERFECT balance
+            st.balanceStreak += dt;
+            const mult = st.balanceStreak >= 5 ? 2 : 1;
+            st.score += Math.round(dt * 240 * mult);
+            if (
+              Math.floor(st.balanceStreak) > Math.floor(st.balanceStreak - dt) &&
+              Math.floor(st.balanceStreak) % 4 === 0
+            ) {
+              fx.addPopup(w / 2, dockTop + 62, `수평 유지 x${mult}`, "#34d399", { scale: 1.0 });
+              gameAudio.playPerfect(2);
+            }
           } else if (Math.abs(st.angle) <= 2.2) {
-            st.score += Math.round(dt * 90);
+            st.balanceStreak = Math.max(0, st.balanceStreak - dt);
+            st.score += Math.round(dt * 100);
+          } else {
+            st.balanceStreak = 0;
           }
+        }
+
+        // Throttled HUD Sync (~12fps)
+        if (now - lastHudSync > 85) {
+          lastHudSync = now;
+          setWaterLevel(Math.round(st.waterLevel));
+          setPhase(currentPhase);
+          setShipAngle(+st.angle.toFixed(1));
           setScore(st.score);
         }
 
-        // Warnings
-        if (Math.abs(st.angle) >= 2.6) {
-          setWarningMsg("위험: 횡경사 쏠림 심각! 반대편 주수 밸브를 열어 즉시 수평을 복구하세요!");
-        } else if (currentPhase === 2) {
-          setWarningMsg("기주 분리 임계구간: 선체가 반목에서 떠오르는 중! (수평 유지 요망)");
-        } else {
-          setWarningMsg("");
-        }
-
-        // 4. Failure Check: Angle exceeds ±3.6 degrees (Keel Block Slip / Wall Impact)
-        if (Math.abs(st.angle) >= 3.6) {
+        // Failure Check (±3.8° capsize)
+        if (Math.abs(st.angle) >= 3.8) {
+          st.isPlaying = false;
+          fx.triggerShake(12, 0.32);
+          fx.triggerFlash("#ef4444", 0.35);
           gameAudio.playBomb();
           gameAudio.playFailure();
-          setGameOver(true);
-          setIsPlaying(false);
+          setShipAngle(+st.angle.toFixed(1));
+          setScore(st.score);
+          setGameState("GAMEOVER");
           onFinish(st.score);
         }
 
-        // 5. Success Check: Water reaches 100% while well balanced!
+        // Success Check (100% water level)
         if (st.waterLevel >= 100) {
-          if (Math.abs(st.angle) <= 1.5) {
+          st.isPlaying = false;
+          setWaterLevel(100);
+          if (Math.abs(st.angle) <= 1.8) {
             gameAudio.playVictory();
-            setSuccess(true);
-            setIsPlaying(false);
+            gameAudio.playShipHorn();
             const finalScore = st.score + 4000;
             setScore(finalScore);
+            setGameState("SUCCESS");
             onFinish(finalScore);
-            confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } });
+            confetti({ particleCount: 95, spread: 80, origin: { y: 0.6 } });
           } else {
-            // Reached 100% but ship is tilted/jammed
             gameAudio.playDrop();
-            setGameOver(true);
-            setIsPlaying(false);
+            setScore(st.score);
+            setGameState("GAMEOVER");
             onFinish(st.score);
           }
         }
       }
 
-      // --- RENDERING DRYDOCK 2D GRAPHICS ---
-      ctx.clearRect(0, 0, w, h);
+      // Update water jet particles
+      for (let i = st.waterParticles.length - 1; i >= 0; i--) {
+        const pt = st.waterParticles[i];
+        pt.life -= rawDt;
+        pt.vy += 260 * rawDt;
+        pt.x += pt.vx * rawDt;
+        pt.y += pt.vy * rawDt;
+        if (pt.life <= 0 || pt.y > dockBottom) {
+          st.waterParticles.splice(i, 1);
+        }
+      }
 
-      const dockLeft = 50;
-      const dockRight = w - 50;
-      const dockBottom = h - 35;
-      const dockTop = 50;
-      const dockDepth = dockBottom - dockTop;
+      // --- RENDERING ---
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const shake = fx.getShakeOffset();
+      ctx.translate(shake.x, shake.y);
 
-      // Drydock Pit Concrete Chamber
-      ctx.fillStyle = "#1e293b";
+      ctx.clearRect(-10, -10, w + 20, h + 20);
+
+      // Drydock Pit
+      const pitGrad = ctx.createLinearGradient(0, dockTop, 0, dockBottom);
+      pitGrad.addColorStop(0, "#0f172a");
+      pitGrad.addColorStop(1, "#1e293b");
+      ctx.fillStyle = pitGrad;
       ctx.fillRect(dockLeft, dockTop, dockRight - dockLeft, dockDepth);
 
-      // Dock Quay Walls (Left & Right concrete banks)
+      // Surge Direction Wall Highlight
+      if (st.surgeSector === 0 || st.surgeSector === 1) {
+        const sx = st.surgeSector === 0 ? dockLeft : dockRight - 90;
+        const sg = ctx.createLinearGradient(
+          st.surgeSector === 0 ? dockLeft : dockRight,
+          0,
+          st.surgeSector === 0 ? dockLeft + 90 : dockRight - 90,
+          0
+        );
+        sg.addColorStop(0, "rgba(244, 63, 94, 0.45)");
+        sg.addColorStop(1, "rgba(244, 63, 94, 0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(sx, dockTop, 90, dockDepth);
+      }
+
+      // Concrete Quay Walls
       ctx.fillStyle = "#334155";
       ctx.fillRect(0, 0, dockLeft, h);
       ctx.fillRect(dockRight, 0, w - dockRight, h);
       ctx.fillRect(0, dockBottom, w, h - dockBottom);
 
-      // Yellow/Black Hazard Coaming along rim
       for (let y = dockTop; y < dockBottom; y += 20) {
-        ctx.fillStyle = (y / 20) % 2 === 0 ? "#facc15" : "#0f172a";
+        ctx.fillStyle = Math.floor(y / 20) % 2 === 0 ? "#facc15" : "#0f172a";
         ctx.fillRect(dockLeft - 6, y, 6, 20);
         ctx.fillRect(dockRight, y, 6, 20);
       }
 
-      // Keel Blocks along bottom
+      // Keel Blocks
       const keelBlockY = dockBottom - 12;
       for (let bx = dockLeft + 30; bx < dockRight - 30; bx += 28) {
         ctx.fillStyle = "#475569";
@@ -307,19 +414,18 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
       }
 
       // Rising Seawater
-      const currentWaterY = dockBottom - (st.waterLevel / 100) * (dockDepth * 0.88);
+      const currentWaterY = dockBottom - (st.waterLevel / 100) * (dockDepth * 0.78);
       if (st.waterLevel > 0) {
         const waterGrad = ctx.createLinearGradient(0, currentWaterY, 0, dockBottom);
         waterGrad.addColorStop(0, "rgba(56, 189, 248, 0.75)");
         waterGrad.addColorStop(1, "rgba(12, 74, 110, 0.95)");
-
         ctx.fillStyle = waterGrad;
         ctx.beginPath();
         ctx.moveTo(dockLeft, currentWaterY);
         const waveStep = (dockRight - dockLeft) / 20;
         for (let i = 0; i <= 20; i++) {
           const wx = dockLeft + i * waveStep;
-          const wy = currentWaterY + Math.sin(now * 0.005 + i * 0.8) * 3;
+          const wy = currentWaterY + Math.sin(now * 0.005 + i * 0.8) * 2.8;
           ctx.lineTo(wx, wy);
         }
         ctx.lineTo(dockRight, dockBottom);
@@ -328,65 +434,107 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
         ctx.fill();
       }
 
-      // Sluice Valve Ports in Dock Wall
-      // Port valves (Left wall)
-      ctx.fillStyle = v.bowPort || v.sternPort ? "#0284c7" : "#0f172a";
+      // Active Sluice Water Jets
+      const portActive = v.bowPort || v.sternPort;
+      const stbdActive = v.bowStbd || v.sternStbd;
+
+      if (portActive) {
+        const jetW = (v.bowPort && v.sternPort ? 120 : 72) + Math.sin(now * 0.025) * 10;
+        const jg = ctx.createLinearGradient(dockLeft + 12, 0, dockLeft + 12 + jetW, 0);
+        jg.addColorStop(0, "rgba(224, 242, 254, 0.85)");
+        jg.addColorStop(0.5, "rgba(56, 189, 248, 0.5)");
+        jg.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = jg;
+        ctx.beginPath();
+        ctx.moveTo(dockLeft + 14, dockBottom - 26);
+        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 36);
+        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 6);
+        ctx.lineTo(dockLeft + 14, dockBottom - 14);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (stbdActive) {
+        const jetW = (v.bowStbd && v.sternStbd ? 120 : 72) + Math.cos(now * 0.025) * 10;
+        const jg = ctx.createLinearGradient(dockRight - 12, 0, dockRight - 12 - jetW, 0);
+        jg.addColorStop(0, "rgba(224, 242, 254, 0.85)");
+        jg.addColorStop(0.5, "rgba(56, 189, 248, 0.5)");
+        jg.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = jg;
+        ctx.beginPath();
+        ctx.moveTo(dockRight - 14, dockBottom - 26);
+        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 36);
+        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 6);
+        ctx.lineTo(dockRight - 14, dockBottom - 14);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Water droplets
+      for (const pt of st.waterParticles) {
+        const a = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillStyle = pt.color;
+        ctx.globalAlpha = a * 0.85;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Valve Ports
+      ctx.fillStyle = portActive ? "#0284c7" : "#0f172a";
       ctx.beginPath();
       ctx.arc(dockLeft + 12, dockBottom - 20, 10, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = v.bowPort || v.sternPort ? "#38bdf8" : "#64748b";
+      ctx.strokeStyle = portActive ? "#38bdf8" : "#64748b";
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Starboard valves (Right wall)
-      ctx.fillStyle = v.bowStbd || v.sternStbd ? "#0284c7" : "#0f172a";
+      ctx.fillStyle = stbdActive ? "#0284c7" : "#0f172a";
       ctx.beginPath();
       ctx.arc(dockRight - 12, dockBottom - 20, 10, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = v.bowStbd || v.sternStbd ? "#38bdf8" : "#64748b";
+      ctx.strokeStyle = stbdActive ? "#38bdf8" : "#64748b";
       ctx.stroke();
 
-      // 300,000 DWT Container Vessel in Dock
+      // Vessel Cross-Section (safely stays below top inclinometer even at 100%)
       const midX = w / 2;
-      // As water rises above 40%, vessel floats up off the keel blocks
-      const floatLift = st.waterLevel < 40 ? 0 : ((st.waterLevel - 40) / 60) * (dockDepth * 0.55);
+      const maxLift = Math.max(40, dockDepth * 0.42);
+      const floatLift = st.waterLevel < 38 ? 0 : ((st.waterLevel - 38) / 62) * maxLift;
       const shipBaseY = keelBlockY - floatLift;
 
       ctx.save();
-      ctx.translate(midX, shipBaseY - 45);
+      ctx.translate(midX, shipBaseY - 40);
       ctx.rotate((st.angle * Math.PI) / 180);
 
-      const shipW = Math.min(180, w * 0.38);
-      const shipH = 80;
+      const shipW = Math.min(180, w * 0.36);
+      const shipH = 74;
 
-      // Ship Hull Bottom (Primer Red)
       ctx.fillStyle = "#991b1b";
       ctx.beginPath();
-      ctx.roundRect(-shipW / 2, -shipH / 2 + 25, shipW, shipH - 25, [0, 0, 16, 16]);
+      ctx.roundRect(-shipW / 2, -shipH / 2 + 22, shipW, shipH - 22, [0, 0, 16, 16]);
       ctx.fill();
       ctx.strokeStyle = "#f87171";
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Hull Topside (Navy Blue)
       ctx.fillStyle = "#0f172a";
-      ctx.fillRect(-shipW / 2, -shipH / 2, shipW, 25);
+      ctx.fillRect(-shipW / 2, -shipH / 2, shipW, 22);
       ctx.strokeStyle = "#38bdf8";
-      ctx.strokeRect(-shipW / 2, -shipH / 2, shipW, 25);
+      ctx.strokeRect(-shipW / 2, -shipH / 2, shipW, 22);
 
-      // Deck Cargo Containers
       ctx.fillStyle = "#f97316";
-      for (let cx = -shipW / 2 + 10; cx < shipW / 2 - 10; cx += 22) {
-        ctx.fillRect(cx, -shipH / 2 - 14, 18, 14);
+      for (let cx = -shipW / 2 + 10; cx < shipW / 2 - 12; cx += 22) {
+        ctx.fillRect(cx, -shipH / 2 - 13, 18, 13);
       }
 
       ctx.restore();
 
-      // Center Inclinometer Bubble Gauge at Top of Dock
-      const gaugeW = 140;
+      // Top Inclinometer + Live Counter-Action Arrow Hint!
+      const gaugeW = 160;
       const gaugeH = 22;
       const gx = midX - gaugeW / 2;
-      const gy = 18;
+      const gy = 14;
 
       ctx.fillStyle = "#020617";
       ctx.beginPath();
@@ -396,172 +544,163 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Green Center Safe Zone (±1.0°)
-      const safeWidth = 44;
+      const safeWidth = 48;
       ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
       ctx.fillRect(midX - safeWidth / 2, gy + 2, safeWidth, gaugeH - 4);
       ctx.strokeStyle = "#22c55e";
       ctx.strokeRect(midX - safeWidth / 2, gy + 2, safeWidth, gaugeH - 4);
 
-      // Inclinometer Bubble
-      const bubbleX = midX + Math.max(-55, Math.min(55, st.angle * 18));
+      const bubbleX = midX + Math.max(-68, Math.min(68, st.angle * 18));
       ctx.beginPath();
       ctx.arc(bubbleX, gy + gaugeH / 2, 7, 0, Math.PI * 2);
-      ctx.fillStyle = Math.abs(st.angle) <= 1.0 ? "#22c55e" : Math.abs(st.angle) <= 2.4 ? "#facc15" : "#f43f5e";
+      ctx.fillStyle =
+        Math.abs(st.angle) <= 1.0 ? "#22c55e" : Math.abs(st.angle) <= 2.3 ? "#facc15" : "#f43f5e";
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.restore(); // Restore DPR scale
+      // Intuitive Real-Time Directional Hint next to Inclinometer
+      if (st.isPlaying && Math.abs(st.angle) > 0.85) {
+        const tiltRight = st.angle > 0;
+        ctx.fillStyle = Math.abs(st.angle) > 2.2 ? "#fb7185" : "#fde047";
+        ctx.font = getGameCanvasFont(11, "black");
+        ctx.textAlign = tiltRight ? "left" : "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          tiltRight ? "← 우현[2·4] 열기" : "좌현[1·3] 열기 →",
+          tiltRight ? gx + gaugeW + 10 : gx - 10,
+          gy + gaugeH / 2
+        );
+      }
 
+      fx.renderWorldFX(ctx);
+      fx.renderScreenFX(ctx, w, h);
+
+      ctx.restore();
       animId = requestAnimationFrame(render);
     };
 
     animId = requestAnimationFrame(render);
-
     return () => {
       cancelAnimationFrame(animId);
       ro.disconnect();
     };
-  }, [isPlaying, gameOver, success]);
+  }, [onFinish]);
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-slate-950 font-hd select-none overflow-hidden text-white">
-      {/* Top Header HUD */}
-      <div className="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-800 shrink-0 z-10 backdrop-blur-md">
+    <div className="relative w-full h-full flex flex-col bg-slate-950 font-hd select-none overflow-hidden text-white rounded-xl lg:rounded-2xl">
+      {/* Compact Top HUD */}
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-b border-slate-800 shrink-0 z-10">
         <div className="flex items-center gap-2">
           <div className="p-1.5 bg-cyan-500/20 text-cyan-400 rounded-lg border border-cyan-500/30">
             <Waves className="w-4 h-4" />
           </div>
-          <div>
-            <div className="text-xs font-black text-slate-100 flex items-center gap-1.5">
-              드라이도크 안전 진수식 (Undocking)
-              <span className="text-[10px] px-1.5 py-0.2 bg-cyan-500/20 text-cyan-300 rounded font-bold">
-                PHASE {phase}/3
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-400 hidden sm:block">
-              {phase === 1 ? "1단계: 선저 침수" : phase === 2 ? "2단계: 기주 분리(Float-off) 수평 제어" : "3단계: 도크 게이트 개방 및 출항"}
-            </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs sm:text-sm font-black text-white">드라이도크 안전 진수식</span>
+            <span className="text-[11px] font-bold text-cyan-300 border-l border-slate-700 pl-2">
+              {phase}단계
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4">
-          {/* Water Level */}
-          <div className="flex items-center gap-1 bg-slate-800/80 px-2 py-1 rounded-md border border-slate-700">
+        <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-md border border-slate-700">
             <Gauge className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-xs font-black text-cyan-300 font-mono">{waterLevel}%</span>
+            <span className="font-black text-cyan-300 tabular-nums">{waterLevel}%</span>
           </div>
-
-          {/* Ship List Tilt */}
-          <div className="flex items-center gap-1 bg-slate-800/80 px-2 py-1 rounded-md border border-slate-700">
+          <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-md border border-slate-700">
             <Compass className="w-3.5 h-3.5 text-amber-400" />
             <span
-              className={`text-xs font-black font-mono ${
+              className={`font-black tabular-nums ${
                 Math.abs(shipAngle) <= 1.0
                   ? "text-emerald-300"
-                  : Math.abs(shipAngle) <= 2.2
+                  : Math.abs(shipAngle) <= 2.3
                   ? "text-amber-300"
-                  : "text-rose-400 animate-pulse"
+                  : "text-rose-400"
               }`}
             >
-              {shipAngle > 0 ? `+${shipAngle}` : shipAngle}°
+              {shipAngle > 0 ? `+${shipAngle}°` : `${shipAngle}°`}
             </span>
           </div>
-
-          {/* Score */}
-          <div className="flex items-center gap-1.5 bg-cyan-950/80 px-2.5 py-1 rounded-md border border-cyan-700">
-            <span className="text-xs sm:text-sm font-black text-amber-300 tabular-nums">
-              {score.toLocaleString()}점
-            </span>
+          <div className="bg-cyan-950/80 px-2.5 py-1 rounded-md border border-cyan-700">
+            <span className="font-black text-amber-300 tabular-nums">{score.toLocaleString()}점</span>
           </div>
-
-          {/* Mute */}
-          <button
-            onClick={toggleSound}
-            className="p-1 text-slate-400 hover:text-white transition-colors"
-          >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          <button onClick={toggleSound} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+            {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
           </button>
         </div>
       </div>
 
-      {/* Main Canvas Viewport (100% Flex, responsive fit) */}
+      {/* Main Canvas Viewport */}
       <div ref={mountRef} className="relative flex-1 w-full min-h-0 overflow-hidden bg-slate-900">
         <canvas ref={canvasRef} className="absolute inset-0 block w-full h-full" />
 
-        {/* Dynamic Surge Alert Toast */}
-        {surgeAlert && (
+        {/* Dynamic Surge Alert */}
+        {surgeAlert && gameState === "PLAYING" && (
           <div className="absolute top-12 left-1/2 -translate-x-1/2 pointer-events-none z-20 animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-3.5 py-1.5 rounded-full text-xs font-black bg-rose-950/90 border border-rose-500 text-rose-300 shadow-xl">
+            <div className="px-3.5 py-1 rounded-xl text-xs font-black bg-rose-950/90 border border-rose-500 text-rose-200 shadow-xl whitespace-nowrap">
               {surgeAlert}
             </div>
           </div>
         )}
 
-        {/* READY Overlay */}
-        {!isPlaying && !gameOver && !success && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
-            <div className="w-14 h-14 rounded-2xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center mb-3 text-cyan-400 shadow-lg">
-              <Waves className="w-8 h-8" />
+        {/* Crisp 3-Step READY Overlay */}
+        {gameState === "READY" && (
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center mb-2.5 text-cyan-400">
+              <Waves className="w-6 h-6" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-2">
-              드라이도크 안전 진수식 (Undocking Balancing)
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-4 leading-relaxed">
-              조선소 드라이도크에 해수를 주수하여 거대 선박을 안전하게 바다로 띄우세요!<br />
-              <strong>4개 구역 주수 밸브</strong>를 조작하여 수위를 100%까지 채우되,
-              외해 조류 서지와 불균형 수압으로 인한 선체 경사가 <strong>±1.0° 안전 범위</strong>를
-              벗어나지 않도록 실시간 밸브 개폐로 수평을 맞추어야 합니다.
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">드라이도크 안전 진수식</h3>
+            <p className="text-xs sm:text-sm text-slate-300 mb-4">
+              좌·우 밸브로 수평을 유지하며 도크 해수를 100% 채워 선박을 띄우세요.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400 mb-6 bg-slate-900/90 px-4 py-2.5 rounded-xl border border-slate-800">
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-cyan-300">
-                  숫자키 1, 2, 3, 4
-                </span>
-                <span>4개 밸브 개별 개폐</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-cyan-400 mb-0.5">[1·3] 좌현 / [2·4] 우현</div>
+                <div className="text-xs font-bold text-white">주수 밸브 개폐</div>
+                <div className="text-[11px] text-slate-400">Space 전체 열기/닫기</div>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 bg-slate-800 rounded font-mono font-bold text-amber-300">
-                  ±3.5° 초과 시
-                </span>
-                <span>반목 전도 전복 실패</span>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-emerald-400 mb-0.5">수평 균형 원리</div>
+                <div className="text-xs font-bold text-white">기울어진 쪽 밸브 열기</div>
+                <div className="text-[11px] text-slate-400">우측 기울면 → 우현[2·4] 개방</div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                <div className="text-[11px] font-black text-rose-400 mb-0.5">안전 한계 ±3.8°</div>
+                <div className="text-xs font-bold text-white">녹색(±1°) 유지 보너스</div>
+                <div className="text-[11px] text-slate-400">100% 수위 달성 시 완료</div>
               </div>
             </div>
 
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-white" />
-              도크 주수 진수 시작
+              주수 진수 시작
             </button>
           </div>
         )}
 
         {/* GAMEOVER Overlay */}
-        {gameOver && (
-          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 text-center z-20 animate-in fade-in zoom-in-95">
-            <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center mb-2 text-rose-400">
-              <AlertTriangle className="w-8 h-8" />
+        {gameState === "GAMEOVER" && (
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in zoom-in-95">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center mb-2 text-rose-400">
+              <AlertTriangle className="w-7 h-7" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              선체 경사 초과 / 반목 전도 사고
-            </h3>
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">선체 경사 초과 (진수 중단)</h3>
             <p className="text-xs text-slate-300 max-w-sm mb-4">
-              불균형 주수로 인해 선체 경사가 위험 한계(±3.5°)를 초과하여 진수 작업이 중단되었습니다.
-              조류 서지가 발생하는 쪽의 밸브를 신속히 닫고 반대편을 열어 균형을 회복해야 합니다.
+              우측(+)으로 기울면 우현 밸브[2·4]를, 좌측(-)으로 기울면 좌현 밸브[1·3]를 열어 수평을 맞추세요.
             </p>
-            <div className="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl mb-4">
+            <div className="bg-slate-900 border border-slate-800 px-5 py-2 rounded-xl mb-4">
               <span className="text-[10px] text-slate-400 block">달성 점수</span>
               <span className="text-xl font-black text-amber-300 tabular-nums">{score.toLocaleString()}점</span>
             </div>
-
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               다시 진수하기
@@ -570,24 +709,18 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
         )}
 
         {/* SUCCESS Overlay */}
-        {success && (
-          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 text-center z-20 animate-in fade-in zoom-in-95">
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center mb-2 text-amber-400">
-              <Sparkles className="w-8 h-8" />
+        {gameState === "SUCCESS" && (
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in zoom-in-95">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center mb-2 text-amber-400">
+              <Sparkles className="w-7 h-7" />
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              무사고 명품 진수식 성공!
-            </h3>
-            <div className="text-2xl sm:text-3xl font-black text-amber-300 mb-2">
-              최종 점수: {score.toLocaleString()}점
+            <h3 className="text-lg sm:text-xl font-black text-white mb-1">무사고 명품 진수식 성공!</h3>
+            <div className="text-2xl sm:text-3xl font-black text-amber-300 mb-4 tabular-nums">
+              {score.toLocaleString()}점
             </div>
-            <p className="text-xs text-slate-300 max-w-sm mb-5">
-              완벽한 수평 제어로 30만 톤급 선박이 해수면에 성공적으로 부유하여 도크 게이트를 통과하였습니다!
-            </p>
-
             <button
               onClick={startGame}
-              className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               다시 진수하기
@@ -596,79 +729,35 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
         )}
       </div>
 
-      {/* Control Panel: 4 Industrial Sluice Gate Valves */}
+      {/* Bottom 4 Valve Controls */}
       <div className="px-3 py-2 bg-slate-900 border-t border-slate-800 shrink-0 z-10 grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <button
-          onClick={() => toggleValve("bowPort")}
-          disabled={!isPlaying}
-          className={`p-2 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer ${
-            valves.bowPort
-              ? "bg-cyan-500/25 border-cyan-400 text-cyan-200 shadow-md font-bold"
-              : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-750 hover:text-white"
-          }`}
-        >
-          <span className="text-xs font-bold flex items-center gap-1.5">
-            <span className={`w-2 h-2 rounded-full ${valves.bowPort ? "bg-cyan-400 animate-pulse" : "bg-slate-600"}`} />
-            [1] 선수 좌현 밸브
-          </span>
-          <span className="text-[10px] text-slate-400 mt-0.5">
-            {valves.bowPort ? "유입 중 (우경사 토크)" : "닫힘 (클릭)"}
-          </span>
-        </button>
-
-        <button
-          onClick={() => toggleValve("bowStbd")}
-          disabled={!isPlaying}
-          className={`p-2 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer ${
-            valves.bowStbd
-              ? "bg-cyan-500/25 border-cyan-400 text-cyan-200 shadow-md font-bold"
-              : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-750 hover:text-white"
-          }`}
-        >
-          <span className="text-xs font-bold flex items-center gap-1.5">
-            <span className={`w-2 h-2 rounded-full ${valves.bowStbd ? "bg-cyan-400 animate-pulse" : "bg-slate-600"}`} />
-            [2] 선수 우현 밸브
-          </span>
-          <span className="text-[10px] text-slate-400 mt-0.5">
-            {valves.bowStbd ? "유입 중 (좌경사 토크)" : "닫힘 (클릭)"}
-          </span>
-        </button>
-
-        <button
-          onClick={() => toggleValve("sternPort")}
-          disabled={!isPlaying}
-          className={`p-2 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer ${
-            valves.sternPort
-              ? "bg-amber-500/25 border-amber-400 text-amber-200 shadow-md font-bold"
-              : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-750 hover:text-white"
-          }`}
-        >
-          <span className="text-xs font-bold flex items-center gap-1.5">
-            <span className={`w-2 h-2 rounded-full ${valves.sternPort ? "bg-amber-400 animate-pulse" : "bg-slate-600"}`} />
-            [3] 선미 좌현 밸브
-          </span>
-          <span className="text-[10px] text-slate-400 mt-0.5">
-            {valves.sternPort ? "유입 중 (우경사 토크)" : "닫힘 (클릭)"}
-          </span>
-        </button>
-
-        <button
-          onClick={() => toggleValve("sternStbd")}
-          disabled={!isPlaying}
-          className={`p-2 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer ${
-            valves.sternStbd
-              ? "bg-amber-500/25 border-amber-400 text-amber-200 shadow-md font-bold"
-              : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-750 hover:text-white"
-          }`}
-        >
-          <span className="text-xs font-bold flex items-center gap-1.5">
-            <span className={`w-2 h-2 rounded-full ${valves.sternStbd ? "bg-amber-400 animate-pulse" : "bg-slate-600"}`} />
-            [4] 선미 우현 밸브
-          </span>
-          <span className="text-[10px] text-slate-400 mt-0.5">
-            {valves.sternStbd ? "유입 중 (좌경사 토크)" : "닫힘 (클릭)"}
-          </span>
-        </button>
+        {(
+          [
+            { key: "bowPort" as ValveKey, label: "[1] 좌현 주수 A", sub: "배를 우측(→)으로 밀기" },
+            { key: "bowStbd" as ValveKey, label: "[2] 우현 주수 A", sub: "배를 좌측(←)으로 밀기" },
+            { key: "sternPort" as ValveKey, label: "[3] 좌현 주수 B", sub: "배를 우측(→)으로 밀기" },
+            { key: "sternStbd" as ValveKey, label: "[4] 우현 주수 B", sub: "배를 좌측(←)으로 밀기" },
+          ] as const
+        ).map((item) => {
+          const isOpen = valves[item.key];
+          return (
+            <button
+              key={item.key}
+              onClick={() => toggleValve(item.key)}
+              disabled={gameState !== "PLAYING"}
+              className={`p-2 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${
+                isOpen
+                  ? "bg-cyan-500/25 border-cyan-400 text-cyan-200 font-bold"
+                  : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
+              }`}
+            >
+              <span className="text-xs font-black">{item.label}</span>
+              <span className="text-[10px] opacity-80 mt-0.5">
+                {isOpen ? `열림 · ${item.sub}` : "닫힘 (클릭)"}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
