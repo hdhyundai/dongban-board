@@ -63,11 +63,10 @@ const EMAIL_WEBHOOK_URLS = Array.from(
 );
 
 const geminiApiKey = (process.env.GEMINI_API_KEY || "").trim();
-const isVertexExpressKey =
-  geminiApiKey.startsWith("AQ.") || process.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
+const forceVertexAi = process.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
 
 const ai = new GoogleGenAI({
-  ...(isVertexExpressKey ? { vertexai: true } : {}),
+  ...(forceVertexAi ? { vertexai: true } : {}),
   apiKey: geminiApiKey,
   httpOptions: {
     headers: {
@@ -75,6 +74,19 @@ const ai = new GoogleGenAI({
     }
   }
 });
+
+const vertexFallbackAi =
+  !forceVertexAi && geminiApiKey.startsWith("AQ.")
+    ? new GoogleGenAI({
+        vertexai: true,
+        apiKey: geminiApiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          }
+        }
+      })
+    : null;
 
 async function generateContentWithRetry(
   params: { model: string; contents: string; config?: Record<string, any> },
@@ -86,58 +98,75 @@ async function generateContentWithRetry(
   }
 
   let lastError: any = null;
+  const clientsToTry: Array<{ label: string; client: GoogleGenAI }> = [
+    { label: forceVertexAi ? "vertex" : "gemini", client: ai },
+    ...(vertexFallbackAi ? [{ label: "vertex-fallback", client: vertexFallbackAi }] : []),
+  ];
   const modelsToTry = Array.from(new Set([params.model, "gemini-3.1-flash-lite"]));
 
-  for (const model of modelsToTry) {
-    let delay = 1000;
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        console.log(`Calling Gemini API (${model}), attempt ${attempt}/${maxRetries}...`);
-        const callConfig = { ...(params.config || {}) };
-        if (model === "gemini-3.1-flash-lite" && callConfig.thinkingConfig) {
-          delete callConfig.thinkingConfig;
-        }
-        const response = await ai.models.generateContent({
-          model,
-          contents: params.contents,
-          config: callConfig,
-        });
-        let text = "";
+  for (let cIdx = 0; cIdx < clientsToTry.length; cIdx++) {
+    const { label, client } = clientsToTry[cIdx];
+    let authRejectedOnClient = false;
+
+    for (const model of modelsToTry) {
+      let delay = 1000;
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          text = response?.text || "";
-        } catch (textErr) {
-          console.warn(`Could not read response.text on ${model}:`, textErr);
-        }
-        if (text && text.trim()) {
-          return { response, text };
-        }
-        throw new Error("Gemini API로부터 빈 응답을 수신했습니다.");
-      } catch (err: any) {
-        lastError = err;
-        const status = err?.status || err?.code;
-        const rawMsg = String(err?.message || err || "");
-        console.error(`Gemini API call failed on ${model} (attempt ${attempt}/${maxRetries}):`, rawMsg);
+          console.log(`Calling Gemini API (${label}/${model}), attempt ${attempt}/${maxRetries}...`);
+          const callConfig = { ...(params.config || {}) };
+          if (model === "gemini-3.1-flash-lite" && callConfig.thinkingConfig) {
+            delete callConfig.thinkingConfig;
+          }
+          const response = await client.models.generateContent({
+            model,
+            contents: params.contents,
+            config: callConfig,
+          });
+          let text = "";
+          try {
+            text = response?.text || "";
+          } catch (textErr) {
+            console.warn(`Could not read response.text on ${model}:`, textErr);
+          }
+          if (text && text.trim()) {
+            return { response, text };
+          }
+          throw new Error("Gemini API로부터 빈 응답을 수신했습니다.");
+        } catch (err: any) {
+          lastError = err;
+          const status = err?.status || err?.code;
+          const rawMsg = String(err?.message || err || "");
+          console.error(`Gemini API call failed on ${label}/${model} (attempt ${attempt}/${maxRetries}):`, rawMsg);
 
-        // Non-transient auth/invalid-key errors should fail immediately without useless retries
-        if (
-          status === 401 ||
-          status === 403 ||
-          rawMsg.includes("API_KEY_INVALID") ||
-          rawMsg.includes("API key not valid")
-        ) {
-          throw new Error("Gemini API 키가 유효하지 않거나 권한이 없습니다. 서버 환경변수(GEMINI_API_KEY)를 확인해주세요.");
-        }
+          // Auth/invalid-key error: try next client (e.g. vertex-fallback for AQ. keys) if available
+          if (
+            status === 401 ||
+            status === 403 ||
+            rawMsg.includes("API_KEY_INVALID") ||
+            rawMsg.includes("API key not valid")
+          ) {
+            authRejectedOnClient = true;
+            if (cIdx < clientsToTry.length - 1) {
+              console.warn(`Auth failed on ${label} endpoint; trying fallback endpoint...`);
+              break;
+            }
+            throw new Error("Gemini API 키가 유효하지 않거나 권한이 없습니다. 서버 환경변수(GEMINI_API_KEY)를 확인해주세요.");
+          }
 
-        // For 400/404 model/schema errors, move to next fallback model without retrying same model
-        if (status && status >= 400 && status < 500 && status !== 429) {
-          console.warn(`Non-transient ${status} error on ${model}. Trying fallback model if available.`);
-          break;
-        }
+          // For 400/404 model/schema errors, move to next fallback model without retrying same model
+          if (status && status >= 400 && status < 500 && status !== 429) {
+            console.warn(`Non-transient ${status} error on ${label}/${model}. Trying fallback model if available.`);
+            break;
+          }
 
-        if (attempt < maxRetries) {
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          delay *= 2;
+          if (attempt < maxRetries) {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            delay *= 2;
+          }
         }
+      }
+      if (authRejectedOnClient) {
+        break;
       }
     }
   }
@@ -1008,7 +1037,7 @@ async function startServer() {
     return next(err);
   });
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.get("/api/memory-images", (req, res) => {
     try {
