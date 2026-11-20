@@ -19,8 +19,11 @@ import {
   ReportType,
   buildExecutiveReportHtml,
   buildExecutiveReportPlainText,
+  cleanReportText,
+  formatPureDateString,
   getTaskTypeLabel,
   getTeamNameById,
+  normalizeSentenceDates,
   resolveTaskStatus,
 } from "./src/lib/reportTemplate";
 
@@ -512,7 +515,11 @@ async function sendEmailToAll(subject: string, textBody: string, htmlBody: strin
     }
   }
 
-  console.log(`Finished sending emails. Success: ${successCount}, Failed: ${failCount}`);
+  if (failCount === 0) {
+    console.log(`Finished sending emails. Sent: ${successCount}/${emails.length}`);
+  } else {
+    console.warn(`Finished sending emails. Sent: ${successCount}/${emails.length}, Undelivered: ${failCount}`);
+  }
   if (successCount === 0) {
     throw new Error(lastError || "전체 부서원 이메일 발송에 실패했습니다.");
   }
@@ -697,14 +704,14 @@ async function generateStructuredReportDraft(options: {
       id: String(t.id || ""),
       teamId: String(t.teamId || ""),
       teamName: getTeamNameById(t.teamId),
-      title: String(t.title || "(제목 없음)").trim(),
-      assignee: String(t.assignee || "-").trim() || "-",
-      startDate: String(t.startDate || ""),
-      endDate: String(t.endDate || ""),
-      startTime: String(t.startTime || ""),
-      endTime: String(t.endTime || ""),
-      location: String(t.location || "").trim(),
-      description: String(t.description || "").trim(),
+      title: cleanReportText(t.title || "(제목 없음)") || "(제목 없음)",
+      assignee: cleanReportText(t.assignee || "-") || "-",
+      startDate: cleanReportText(t.startDate || ""),
+      endDate: cleanReportText(t.endDate || ""),
+      startTime: cleanReportText(t.startTime || ""),
+      endTime: cleanReportText(t.endTime || ""),
+      location: cleanReportText(t.location || ""),
+      description: cleanReportText(t.description || ""),
       isFocus: Boolean(t.isFocus),
       status,
       typeLabel: getTaskTypeLabel(t.type),
@@ -738,10 +745,12 @@ async function generateStructuredReportDraft(options: {
 
   const scopeLabel =
     teamFilter === "all" ? "동반성장부 전체" : `동반성장부 ${getTeamNameById(teamFilter)}`;
+  const slashRefDate = formatPureDateString(referenceDate);
+  const slashPeriodEndDate = formatPureDateString(periodEndDate);
   const periodLabel =
     reportType === "weekly"
-      ? `${referenceDate} ~ ${periodEndDate}`
-      : `${referenceDate} (당일)`;
+      ? `${slashRefDate} ~ ${slashPeriodEndDate}`
+      : `${slashRefDate} (당일)`;
   const docPrefix = reportType === "weekly" ? "WR" : "DR";
   const docNumber = `HSHI-DB-${docPrefix}-${referenceDate.replace(/-/g, "")}`;
 
@@ -798,7 +807,8 @@ async function generateStructuredReportDraft(options: {
 3. 간결하고 품격 있는 보고서 문체: 대기업 공식 보고서에 걸맞은 간결한 개조식/명사형 종결(~완료, ~추진 중, ~예정)과 객관적 서술체를 사용하십시오.
 4. 빈 구간 처리: 완료 업무나 진행 중 업무가 0건인 경우 억지로 지어내지 말고, 현재 등록된 업무 기준 현황을 담백하게 기술하십시오.
 5. taskSummaries에는 입력된 completedTasks, inProgressTasks, upcomingTasks의 id에 대해 원문 메모(description)를 정돈한 간결한 1줄 설명을 제공하십시오. 메모가 '-'이면 제목과 일정/장소 정보를 바탕으로 1줄 이내로 정리하되 없는 사실은 넣지 마십시오.
-6. 추가 강조 사항(customContext)이 제공된 경우 종합 요약 또는 후속 조치에 자연스럽게 반영하십시오.`;
+6. 추가 강조 사항(customContext)이 제공된 경우 종합 요약 또는 후속 조치에 자연스럽게 반영하십시오.
+7. 날짜 및 서식 표기: 문장 내에 연월일 또는 월일(기간 포함)이 들어갈 경우 슬래시(/)와 단일 괄호로 통일해 표기하십시오(예: (11/19), (2026/11/19), (11/23~24)). 이미 괄호 안에 날짜가 있으면 중복 괄호를 쓰지 마십시오. 또한 모든 항목의 시작과 끝에 불필요한 줄바꿈(빈 줄)을 절대 넣지 마십시오.`;
 
   const userPrompt = `다음 HD현대삼호 동반성장부 업무 데이터를 바탕으로 공식 ${
     reportType === "weekly" ? "주간" : "일일"
@@ -842,22 +852,31 @@ async function generateStructuredReportDraft(options: {
   if (Array.isArray(parsed.taskSummaries)) {
     for (const ts of parsed.taskSummaries) {
       if (ts?.id && typeof ts?.summary === "string") {
-        summaryMap.set(String(ts.id), ts.summary.trim());
+        const cleaned = normalizeSentenceDates(cleanReportText(ts.summary));
+        if (cleaned) summaryMap.set(String(ts.id), cleaned);
       }
     }
   }
 
   const enrichTasks = (list: ReportTaskItem[]) =>
-    list.map((t) => ({
-      ...t,
-      aiSummary: summaryMap.get(t.id) || t.description || "-",
-    }));
+    list.map((t) => {
+      const cleanedDesc = normalizeSentenceDates(cleanReportText(t.description));
+      return {
+        ...t,
+        title: normalizeSentenceDates(cleanReportText(t.title)),
+        description: cleanedDesc,
+        aiSummary: summaryMap.get(t.id) || cleanedDesc || "-",
+      };
+    });
 
   const aiTeamSummaryMap = new Map<string, string>();
   if (Array.isArray(parsed.teamSummaries)) {
     for (const ts of parsed.teamSummaries) {
       if (ts?.team && typeof ts?.summary === "string") {
-        aiTeamSummaryMap.set(String(ts.team).trim(), ts.summary.trim());
+        aiTeamSummaryMap.set(
+          cleanReportText(ts.team),
+          normalizeSentenceDates(cleanReportText(ts.summary))
+        );
       }
     }
   }
@@ -876,9 +895,9 @@ async function generateStructuredReportDraft(options: {
         .filter((f: any) => f && f.item && f.action)
         .slice(0, 6)
         .map((f: any) => ({
-          item: String(f.item).trim(),
-          owner: String(f.owner || "-").trim(),
-          action: String(f.action).trim(),
+          item: normalizeSentenceDates(cleanReportText(f.item)),
+          owner: cleanReportText(f.owner || "-") || "-",
+          action: normalizeSentenceDates(cleanReportText(f.action)),
           priority: (["높음", "보통", "참고"].includes(f.priority)
             ? f.priority
             : "보통") as "높음" | "보통" | "참고",
@@ -894,15 +913,15 @@ async function generateStructuredReportDraft(options: {
     reportType,
     docNumber,
     reportTitle:
-      typeof parsed.reportTitle === "string" && parsed.reportTitle.trim()
-        ? parsed.reportTitle.trim()
+      typeof parsed.reportTitle === "string" && cleanReportText(parsed.reportTitle)
+        ? normalizeSentenceDates(cleanReportText(parsed.reportTitle))
         : defaultTitle,
     periodLabel,
     referenceDate,
     departmentName: "동반성장부",
-    authorName,
+    authorName: cleanReportText(authorName),
     scopeLabel,
-    generatedAt: formatKSTDateTime(nowKST),
+    generatedAt: formatPureDateString(formatKSTDateTime(nowKST)),
     metrics: {
       total: totalCount,
       completed: completedCount,
@@ -912,23 +931,35 @@ async function generateStructuredReportDraft(options: {
       completionRate,
     },
     executiveSummary:
-      typeof parsed.executiveSummary === "string" && parsed.executiveSummary.trim()
-        ? parsed.executiveSummary.trim()
-        : `${periodLabel} 기준 총 ${totalCount}건의 업무 중 ${completedCount}건이 완료되었으며, ${inProgressCount}건이 정상 진행 중입니다.`,
+      typeof parsed.executiveSummary === "string" && cleanReportText(parsed.executiveSummary)
+        ? normalizeSentenceDates(cleanReportText(parsed.executiveSummary))
+        : `${
+            reportType === "weekly"
+              ? `(${slashRefDate}~${slashPeriodEndDate})`
+              : `(${slashRefDate})`
+          } 기준 총 ${totalCount}건의 업무 중 ${completedCount}건이 완료되었으며, ${inProgressCount}건이 정상 진행 중입니다.`,
     keyHighlights: Array.isArray(parsed.keyHighlights)
-      ? parsed.keyHighlights.map((h: any) => String(h).trim()).filter(Boolean)
+      ? parsed.keyHighlights
+          .map((h: any) => normalizeSentenceDates(cleanReportText(h)))
+          .filter(Boolean)
       : [],
     completedOverview:
-      typeof parsed.completedOverview === "string" ? parsed.completedOverview.trim() : "",
+      typeof parsed.completedOverview === "string"
+        ? normalizeSentenceDates(cleanReportText(parsed.completedOverview))
+        : "",
     inProgressOverview:
-      typeof parsed.inProgressOverview === "string" ? parsed.inProgressOverview.trim() : "",
+      typeof parsed.inProgressOverview === "string"
+        ? normalizeSentenceDates(cleanReportText(parsed.inProgressOverview))
+        : "",
     completedTasks: enrichTasks(completedTasks),
     inProgressTasks: enrichTasks(inProgressTasks),
     upcomingTasks: enrichTasks(upcomingTasks),
     teamSummaries,
     followUps,
     closingNote:
-      typeof parsed.closingNote === "string" ? parsed.closingNote.trim() : "",
+      typeof parsed.closingNote === "string"
+        ? normalizeSentenceDates(cleanReportText(parsed.closingNote))
+        : "",
   };
 }
 
@@ -940,8 +971,9 @@ async function generateWeeklyReport() {
       authorName: "자동 보고 시스템",
     });
     const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
+    const subjectPeriod = formatPureDateString(draft.periodLabel).replace(/\s*\(당일\)$/, "");
     await sendEmailToAll(
-      `[동반성장부] 주간 업무 현황 및 계획 보고 (${draft.periodLabel})`,
+      `[동반성장부] 주간 업무 현황 및 계획 보고 (${subjectPeriod})`,
       buildExecutiveReportPlainText(draft),
       htmlContent
     );
@@ -961,7 +993,7 @@ async function generateDailyReport() {
     });
     const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
     await sendEmailToAll(
-      `[동반성장부] 일일 업무 실적 및 진행 현황 보고 (${draft.referenceDate})`,
+      `[동반성장부] 일일 업무 실적 및 진행 현황 보고 (${formatPureDateString(draft.referenceDate)})`,
       buildExecutiveReportPlainText(draft),
       htmlContent
     );

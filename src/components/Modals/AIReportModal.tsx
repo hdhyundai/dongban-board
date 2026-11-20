@@ -30,6 +30,7 @@ import {
   ReportType,
   buildExecutiveReportHtml,
   buildExecutiveReportPlainText,
+  formatPureDateString,
   getTeamNameById,
   resolveTaskStatus,
 } from "../../lib/reportTemplate";
@@ -254,10 +255,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
       }
       setDraft(data.draft);
       setViewMode("preview");
+      const subjectPeriod = formatPureDateString(data.draft.periodLabel).replace(/\s*\(당일\)$/, "");
       setEmailSubject(
         `[동반성장부] ${
           data.draft.reportType === "weekly" ? "주간" : "일일"
-        } 업무 보고 (${data.draft.periodLabel})`
+        } 업무 보고 (${subjectPeriod})`
       );
       addToast("AI 보고서 초안이 생성되었습니다.", "success");
     } catch (err: any) {

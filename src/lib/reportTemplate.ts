@@ -148,6 +148,307 @@ export function escapeHtml(str: string | undefined | null): string {
     .replace(/'/g, '&#39;');
 }
 
+const CLEAN_INVISIBLE_RE = /[\u200B-\u200D\uFEFF]/g;
+const CLEAN_NEWLINE_RE = /\r\n?|\u2028|\u2029/g;
+const CLEAN_LITERAL_NL_RE = /\\r\\n|\\n|\\r/g;
+const CLEAN_EDGE_BR_START_RE = /^(?:\s*<br\s*\/?>\s*)+/i;
+const CLEAN_EDGE_BR_END_RE = /(?:\s*<br\s*\/?>\s*)+$/i;
+const CLEAN_LINE_TRIM_RE = /^[\t \u00A0\u3000\v\f]+|[\t \u00A0\u3000\v\f]+$/g;
+
+export function cleanReportText(str: string | undefined | null): string {
+  if (!str) return '';
+  const normalized = String(str)
+    .replace(CLEAN_INVISIBLE_RE, '')
+    .replace(CLEAN_NEWLINE_RE, '\n')
+    .replace(CLEAN_LITERAL_NL_RE, '\n')
+    .replace(CLEAN_EDGE_BR_START_RE, '')
+    .replace(CLEAN_EDGE_BR_END_RE, '');
+
+  const rawLines = normalized.split('\n');
+  let start = 0;
+  let end = rawLines.length - 1;
+  const trimmedLines = rawLines.map((line) => line.replace(CLEAN_LINE_TRIM_RE, ''));
+
+  while (start <= end && trimmedLines[start] === '') start++;
+  while (end >= start && trimmedLines[end] === '') end--;
+  if (start > end) return '';
+
+  const collapsed: string[] = [];
+  let prevEmpty = false;
+  for (let i = start; i <= end; i++) {
+    const line = trimmedLines[i];
+    if (line === '') {
+      if (!prevEmpty) {
+        collapsed.push('');
+        prevEmpty = true;
+      }
+    } else {
+      collapsed.push(line);
+      prevEmpty = false;
+    }
+  }
+
+  return collapsed.join('\n');
+}
+
+const PURE_DATE_RE =
+  /(?<![\d\-/.])(?:((?:19|20)\d{2})\s*[-.]\s*(0?[1-9]|1[0-2])\s*[-.]\s*(0?[1-9]|[12]\d|3[01])(?![\d\-/.])|(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])(?![\d\-/.:]))/g;
+
+/**
+ * Formats pure date/period/location strings (e.g., periodLabel, generatedAt, location)
+ * using slashes (YYYY/MM/DD or MM/DD) WITHOUT wrapping them in parentheses.
+ */
+export function formatPureDateString(str: string | undefined | null): string {
+  const cleaned = cleanReportText(str);
+  if (!cleaned) return '';
+  return cleaned.replace(
+    PURE_DATE_RE,
+    (_match, y, ym, yd, mdMonth, mdDay) =>
+      y ? `${y}/${ym}/${yd}` : `${mdMonth}/${mdDay}`
+  );
+}
+
+const MAX_DAYS_BY_MONTH = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const FAST_DATE_CHECK_RE = /\d\s*[-/.]\s*\d/;
+const TILDE_SPLIT_RE = /\s*[~～]\s*/;
+const DATE_PART_RE =
+  /^(?:((?:19|20)\d{2}|'\d{2})\s*[-/.]\s*(0?[1-9]|1[0-2])\s*[-/.]\s*(0?[1-9]|[12]\d|3[01])|(0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01]))(?:\s*[(\uFF08]([월화수목금토일])[)\uFF09])?$/;
+const DAY_ONLY_RE = /^(0?[1-9]|[12]\d|3[01])(?:\s*[(\uFF08]([월화수목금토일])[)\uFF09])?$/;
+const NON_DATE_UNIT_SUFFIX_RE = /^(?:분기|건|명|개|회|%|배|층|호)/;
+
+const SINGLE_DATE_PATTERN =
+  `(?:(?:(?:19|20)\\d{2}|'\\d{2})(?:[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\\d|3[01])|\\.\\s+(?:0?[1-9]|1[0-2])\\.\\s+(?:0?[1-9]|[12]\\d|3[01]))|(?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\\d|3[01]))(?:\\s*[(\\uFF08][월화수목금토일][)\\uFF09])?`;
+
+const RANGE_END_PATTERN =
+  `(?:${SINGLE_DATE_PATTERN}|(?:0?[1-9]|[12]\\d|3[01])(?!(?:[\\d:/.-]|분기|건|명|개|회|%|배|층|호|시|분))(?:\\s*[(\\uFF08][월화수목금토일][)\\uFF09])?)`;
+
+const INLINE_DATE_RE = new RegExp(
+  `(?<![A-Za-z0-9\\-/.])(${SINGLE_DATE_PATTERN}(?:\\s*[~～]\\s*${RANGE_END_PATTERN})?)(?![\\d\\-/.:])`,
+  'g'
+);
+
+function isValidMonthDay(month: number, day: number): boolean {
+  return month >= 1 && month <= 12 && day >= 1 && day <= MAX_DAYS_BY_MONTH[month];
+}
+
+function validateAndNormalizeDatePart(part: string): { valid: boolean; normalized: string; hasYear: boolean } {
+  const m = DATE_PART_RE.exec(part);
+  if (!m) return { valid: false, normalized: part, hasYear: false };
+
+  const weekday = m[6] ? `(${m[6]})` : '';
+  if (m[1]) {
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (!isValidMonthDay(month, day)) return { valid: false, normalized: part, hasYear: true };
+    return { valid: true, normalized: `${m[1]}/${m[2]}/${m[3]}${weekday}`, hasYear: true };
+  }
+
+  const month = Number(m[4]);
+  const day = Number(m[5]);
+  if (!isValidMonthDay(month, day)) return { valid: false, normalized: part, hasYear: false };
+  return { valid: true, normalized: `${m[4]}/${m[5]}${weekday}`, hasYear: false };
+}
+
+function normalizeDateToken(raw: string): { valid: boolean; normalized: string; hasYear: boolean } {
+  const tildeSplit = raw.split(TILDE_SPLIT_RE);
+  if (tildeSplit.length === 1) {
+    return validateAndNormalizeDatePart(tildeSplit[0]);
+  }
+  if (tildeSplit.length === 2) {
+    const startRes = validateAndNormalizeDatePart(tildeSplit[0]);
+    if (!startRes.valid) return { valid: false, normalized: raw, hasYear: false };
+
+    const endFullOrMd = validateAndNormalizeDatePart(tildeSplit[1]);
+    if (endFullOrMd.valid) {
+      return {
+        valid: true,
+        normalized: `${startRes.normalized}~${endFullOrMd.normalized}`,
+        hasYear: startRes.hasYear || endFullOrMd.hasYear,
+      };
+    }
+
+    const endDayMatch = DAY_ONLY_RE.exec(tildeSplit[1]);
+    if (endDayMatch) {
+      const endDay = Number(endDayMatch[1]);
+      if (endDay >= 1 && endDay <= 31) {
+        const weekday = endDayMatch[2] ? `(${endDayMatch[2]})` : '';
+        return {
+          valid: true,
+          normalized: `${startRes.normalized}~${endDayMatch[1]}${weekday}`,
+          hasYear: startRes.hasYear,
+        };
+      }
+    }
+  }
+  return { valid: false, normalized: raw, hasYear: false };
+}
+
+function isOpenParen(ch: string): boolean {
+  return ch === '(' || ch === '（';
+}
+
+function isCloseParen(ch: string): boolean {
+  return ch === ')' || ch === '）';
+}
+
+function normalizeSentenceDatesLine(line: string): string {
+  if (!line || !FAST_DATE_CHECK_RE.test(line)) return line;
+
+  // 1. Collect valid date matches first so lines without valid dates skip paren-stack work
+  const matches: Array<{ start: number; end: number; normalized: string }> = [];
+  INLINE_DATE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_DATE_RE.exec(line)) !== null) {
+    const raw = m[1];
+    const start = m.index;
+    const end = start + raw.length;
+
+    // Guard against time fragments like 12:05-13
+    if (start >= 2 && line[start - 1] === ':' && line[start - 2] >= '0' && line[start - 2] <= '9') {
+      continue;
+    }
+
+    const parsed = normalizeDateToken(raw);
+    if (!parsed.valid) continue;
+
+    // Guard against fractions/ratios like 1/4분기, 3/5건, 2/10명 when no year is present
+    if (!parsed.hasYear && NON_DATE_UNIT_SUFFIX_RE.test(line.slice(end))) {
+      continue;
+    }
+
+    matches.push({ start, end, normalized: parsed.normalized });
+  }
+
+  if (matches.length === 0) return line;
+
+  // 2. Pair all balanced parentheses (ASCII & full-width) on this line; record stray typo parens
+  const openStack: number[] = [];
+  const matchedPairs: Array<{ open: number; close: number }> = [];
+  const unmatchedOpens = new Set<number>();
+  const unmatchedCloses = new Set<number>();
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (isOpenParen(ch)) {
+      openStack.push(i);
+    } else if (isCloseParen(ch)) {
+      if (openStack.length > 0) {
+        matchedPairs.push({ open: openStack.pop()!, close: i });
+      } else {
+        unmatchedCloses.add(i);
+      }
+    }
+  }
+  for (const idx of openStack) {
+    unmatchedOpens.add(idx);
+  }
+
+  // 3. Apply replacements left to right, preserving existing parens & repairing missing/stray parens
+  let result = '';
+  let cursor = 0;
+
+  for (const dm of matches) {
+    if (dm.start < cursor) continue;
+
+    // Pairs strictly enclosing the entire date token (internal weekday '(목)' has open >= dm.start so excluded)
+    const enclosing = matchedPairs
+      .filter((p) => p.open < dm.start && dm.end <= p.close)
+      .sort((a, b) => a.close - a.open - (b.close - b.open));
+
+    if (enclosing.length > 0) {
+      const innermost = enclosing[0];
+      const innerTight =
+        line.slice(innermost.open + 1, dm.start).trim() === '' &&
+        line.slice(dm.end, innermost.close).trim() === '';
+
+      if (innerTight && innermost.open >= cursor) {
+        // Collapse redundant nested tight parens like ((11-19)) and normalize full-width/padded ( 11-19 )
+        let outermostTight = innermost;
+        for (let k = 1; k < enclosing.length; k++) {
+          const candidate = enclosing[k];
+          const wrapsPrev =
+            line.slice(candidate.open + 1, outermostTight.open).trim() === '' &&
+            line.slice(outermostTight.close + 1, candidate.close).trim() === '';
+          if (wrapsPrev && candidate.open >= cursor) {
+            outermostTight = candidate;
+          } else {
+            break;
+          }
+        }
+        result += line.slice(cursor, outermostTight.open);
+        result += `(${dm.normalized})`;
+        cursor = outermostTight.close + 1;
+      } else {
+        // Already inside broader balanced parentheses (e.g. "(11-19, 본관)") -> normalize date only, no extra parens
+        result += line.slice(cursor, dm.start);
+        result += dm.normalized;
+        cursor = dm.end;
+      }
+    } else {
+      // Not inside balanced parens -> absorb adjacent unmatched typo '(' or ')' and wrap cleanly once
+      let replaceStart = dm.start;
+      let scanLeft = dm.start;
+      while (scanLeft > cursor) {
+        let wsLeft = scanLeft;
+        while (wsLeft > cursor && (line[wsLeft - 1] === ' ' || line[wsLeft - 1] === '\t')) {
+          wsLeft--;
+        }
+        if (wsLeft > cursor && unmatchedOpens.has(wsLeft - 1)) {
+          replaceStart = wsLeft - 1;
+          scanLeft = replaceStart;
+        } else {
+          break;
+        }
+      }
+
+      let replaceEnd = dm.end;
+      let scanRight = dm.end;
+      while (scanRight < line.length) {
+        let wsRight = scanRight;
+        while (wsRight < line.length && (line[wsRight] === ' ' || line[wsRight] === '\t')) {
+          wsRight++;
+        }
+        if (wsRight < line.length && unmatchedCloses.has(wsRight)) {
+          replaceEnd = wsRight + 1;
+          scanRight = replaceEnd;
+        } else {
+          break;
+        }
+      }
+
+      result += line.slice(cursor, replaceStart);
+      result += `(${dm.normalized})`;
+      cursor = replaceEnd;
+    }
+  }
+
+  result += line.slice(cursor);
+  return result;
+}
+
+/**
+ * Normalizes numeric dates inside sentence text to slash format wrapped in single parentheses,
+ * repairs missing '(' or ')' typos around dates, and avoids duplicating existing parentheses.
+ */
+export function normalizeSentenceDates(str: string | undefined | null): string {
+  const cleaned = cleanReportText(str);
+  if (!cleaned) return '';
+  return cleaned
+    .split('\n')
+    .map((line) => normalizeSentenceDatesLine(line))
+    .join('\n');
+}
+
+function formatSentenceText(str: string | undefined | null): string {
+  return normalizeSentenceDates(cleanReportText(str));
+}
+
+function renderMultilineHtml(str: string | undefined | null): string {
+  const cleaned = cleanReportText(str);
+  if (!cleaned) return '';
+  return escapeHtml(cleaned).replace(/\n/g, '<br />');
+}
+
 const TEAM_COLOR_BY_NAME: Record<string, string> = {
   부서공지: '#64748B',
   담당임원: '#DC2626',
@@ -268,10 +569,7 @@ function renderOwnerCellHtml(
   const cleanPerson = person.trim();
 
   if (cleanTeam && cleanPerson && cleanPerson !== '-') {
-    return `
-      <div style="font-size: 11.5px; font-weight: 700; color: ${teamColor}; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanTeam)}</div>
-      <div style="font-size: 12px; font-weight: 600; color: #0f172a; line-height: 1.35; margin-top: 3px; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanPerson)}</div>
-    `;
+    return `<div style="font-size: 11.5px; font-weight: 700; color: ${teamColor}; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanTeam)}</div><div style="font-size: 12px; font-weight: 600; color: #0f172a; line-height: 1.35; margin-top: 3px; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanPerson)}</div>`;
   }
   if (cleanTeam) {
     return `<div style="font-size: 12px; font-weight: 700; color: ${teamColor}; line-height: 1.4; word-break: keep-all;">${escapeHtml(cleanTeam)}</div>`;
@@ -279,21 +577,31 @@ function renderOwnerCellHtml(
   return `<div style="font-size: 12px; font-weight: 600; color: #0f172a; line-height: 1.4; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanPerson || '-')}</div>`;
 }
 
+function toShortSlashDate(raw: string | undefined | null): string {
+  const clean = cleanReportText(raw).replace(/[-.]/g, '/');
+  if (!clean) return '';
+  const fullMatch = clean.match(/^(?:19|20)\d{2}\/(\d{1,2}\/\d{1,2})$/);
+  if (fullMatch) return fullMatch[1];
+  return clean.length >= 10 && clean[4] === '/' ? clean.slice(5) : clean;
+}
+
 function formatTaskScheduleParts(task: ReportTaskItem): { datePart: string; timePart: string } {
-  const start = String(task.startDate || '');
-  const end = String(task.endDate || '');
-  const startShort = start.length >= 10 ? start.slice(5) : start;
-  const endShort = end.length >= 10 ? end.slice(5) : end;
+  const start = cleanReportText(task.startDate);
+  const end = cleanReportText(task.endDate);
+  const startShort = toShortSlashDate(start);
+  const endShort = toShortSlashDate(end);
   const datePart =
-    start && start === end
+    startShort && startShort === endShort
       ? startShort
       : startShort && endShort
         ? `${startShort} ~ ${endShort}`
         : startShort || endShort;
+  const startTime = cleanReportText(task.startTime);
+  const endTime = cleanReportText(task.endTime);
   const timePart =
-    task.startTime && task.endTime
-      ? `${task.startTime}~${task.endTime}`
-      : task.startTime || '';
+    startTime && endTime
+      ? `${startTime}~${endTime}`
+      : startTime || '';
   return { datePart, timePart };
 }
 
@@ -306,9 +614,7 @@ function renderTaskRows(tasks: ReportTaskItem[], emptyMessage: string): string {
   if (tasks.length === 0) {
     return `
       <tr>
-        <td colspan="4" style="padding: 20px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">
-          ${escapeHtml(emptyMessage)}
-        </td>
+        <td colspan="4" style="padding: 20px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">${escapeHtml(emptyMessage)}</td>
       </tr>
     `;
   }
@@ -316,16 +622,21 @@ function renderTaskRows(tasks: ReportTaskItem[], emptyMessage: string): string {
   return tasks
     .map((task, idx) => {
       const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
-      const detailText =
-        task.aiSummary && task.aiSummary.trim() !== '-'
-          ? task.aiSummary.trim()
-          : task.description && task.description.trim()
-            ? task.description.trim()
+      const cleanedAiSummary = cleanReportText(task.aiSummary);
+      const cleanedDesc = cleanReportText(task.description);
+      const rawDetail =
+        cleanedAiSummary && cleanedAiSummary !== '-'
+          ? cleanedAiSummary
+          : cleanedDesc
+            ? cleanedDesc
             : '-';
+      const detailText = rawDetail === '-' ? '-' : formatSentenceText(rawDetail);
+      const titleText = formatSentenceText(task.title);
+      const cleanLocation = formatPureDateString(task.location);
       const { datePart, timePart } = formatTaskScheduleParts(task);
       const owner = parseOwnerDisplay(task.assignee, task.teamName);
-      const locationStr = task.location
-        ? `<div style="margin-top: 3px; font-size: 11px; color: #64748b; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(task.location)}</div>`
+      const locationStr = cleanLocation
+        ? `<div style="margin-top: 3px; font-size: 11px; color: #64748b; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanLocation)}</div>`
         : '';
       const focusMark = task.isFocus
         ? `<span style="display: inline-block; margin-right: 5px; padding: 1px 6px; font-size: 10px; font-weight: 700; color: #b45309; background-color: #fef3c7; border: 1px solid #fcd34d; border-radius: 3px; vertical-align: middle; white-space: nowrap;">핵심</span>`
@@ -333,20 +644,10 @@ function renderTaskRows(tasks: ReportTaskItem[], emptyMessage: string): string {
 
       return `
         <tr style="background-color: ${bg};">
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all; overflow-wrap: break-word;">
-            ${renderOwnerCellHtml(owner.team, owner.person, task.teamId)}
-          </td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">
-            ${focusMark}${escapeHtml(task.title)}
-          </td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; white-space: pre-line; word-break: keep-all; overflow-wrap: break-word;">
-            ${escapeHtml(detailText)}
-          </td>
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: 11.5px; color: #334155; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; line-height: 1.4; word-break: keep-all;">
-            ${datePart ? `<div style="font-weight: 600; color: #0f172a; white-space: nowrap;">${escapeHtml(datePart)}</div>` : ''}
-            ${timePart ? `<div style="font-size: 11px; color: #475569; margin-top: 2px; white-space: nowrap;">${escapeHtml(timePart)}</div>` : ''}
-            ${locationStr}
-          </td>
+          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId)}</td>
+          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${escapeHtml(titleText)}</td>
+          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText)}</td>
+          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: 11.5px; color: #334155; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; line-height: 1.4; word-break: keep-all;">${datePart ? `<div style="font-weight: 600; color: #0f172a; white-space: nowrap;">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: 11px; color: #475569; margin-top: 2px; white-space: nowrap;">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
         </tr>
       `;
     })
@@ -380,16 +681,25 @@ export function buildExecutiveReportHtml(
     }
   }
 
+  const formattedReportTitle = formatSentenceText(draft.reportTitle);
+  const formattedPeriodLabel = formatPureDateString(draft.periodLabel);
+  const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
+  const formattedExecutiveSummary = formatSentenceText(draft.executiveSummary);
+  const formattedHighlights = draft.keyHighlights
+    .map((h) => formatSentenceText(h))
+    .filter(Boolean);
+  const formattedCompletedOverview = formatSentenceText(draft.completedOverview);
+  const formattedInProgressOverview = formatSentenceText(draft.inProgressOverview);
+  const formattedClosingNote = formatSentenceText(draft.closingNote);
+
   const highlightsHtml =
-    draft.keyHighlights.length > 0
-      ? `<ul style="margin: 10px 0 0 0; padding-left: 18px; color: #1e293b; font-size: 13px; line-height: 1.75; word-break: keep-all; overflow-wrap: break-word;">
-          ${draft.keyHighlights
-            .map(
-              (h) =>
-                `<li style="margin-bottom: 4px; word-break: keep-all;">${escapeHtml(h)}</li>`
-            )
-            .join('')}
-        </ul>`
+    formattedHighlights.length > 0
+      ? `<ul style="margin: 10px 0 0 0; padding-left: 18px; color: #1e293b; font-size: 13px; line-height: 1.75; word-break: keep-all; overflow-wrap: break-word;">${formattedHighlights
+          .map(
+            (h) =>
+              `<li style="margin-bottom: 4px; word-break: keep-all;">${renderMultilineHtml(h)}</li>`
+          )
+          .join('')}</ul>`
       : '';
 
   const teamRowsHtml =
@@ -398,15 +708,9 @@ export function buildExecutiveReportHtml(
           .map(
             (ts, idx) => `
           <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; font-weight: 700; color: ${getTeamColor(undefined, ts.team)}; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; white-space: nowrap;">
-              ${escapeHtml(ts.team)}
-            </td>
-            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; width: 18%; font-variant-numeric: tabular-nums; white-space: nowrap;">
-              완료 <strong style="color: #047857;">${ts.completedCount}</strong> <span style="color: #94a3b8;">/</span> 진행 <strong style="color: #1d4ed8;">${ts.inProgressCount}</strong>
-            </td>
-            <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">
-              ${escapeHtml(ts.summary)}
-            </td>
+            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; font-weight: 700; color: ${getTeamColor(undefined, ts.team)}; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; white-space: nowrap;">${escapeHtml(cleanReportText(ts.team))}</td>
+            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; width: 18%; font-variant-numeric: tabular-nums; white-space: nowrap;">완료 <strong style="color: #047857;">${ts.completedCount}</strong> <span style="color: #94a3b8;">/</span> 진행 <strong style="color: #1d4ed8;">${ts.inProgressCount}</strong></td>
+            <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(ts.summary))}</td>
           </tr>
         `
           )
@@ -432,27 +736,17 @@ export function buildExecutiveReportHtml(
             const owner = parseOwnerDisplay(fu.owner, undefined, ownerToTeamMap);
             return `
               <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 10%; white-space: nowrap;">
-                  <span style="display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 700; color: ${pColor}; background-color: ${pBg}; border-radius: 3px; white-space: nowrap;">${escapeHtml(fu.priority)}</span>
-                </td>
-                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; overflow-wrap: break-word;">
-                  ${renderOwnerCellHtml(owner.team, owner.person)}
-                </td>
-                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; width: 27%; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">
-                  ${escapeHtml(fu.item)}
-                </td>
-                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">
-                  ${escapeHtml(fu.action)}
-                </td>
+                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 10%; white-space: nowrap;"><span style="display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 700; color: ${pColor}; background-color: ${pBg}; border-radius: 3px; white-space: nowrap;">${escapeHtml(fu.priority)}</span></td>
+                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person)}</td>
+                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; width: 27%; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.item))}</td>
+                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.action))}</td>
               </tr>
             `;
           })
           .join('')
       : `
         <tr>
-          <td colspan="4" style="padding: 18px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">
-            특이 리스크 또는 긴급 협조 요청 사항 없음 (정상 추진 중)
-          </td>
+          <td colspan="4" style="padding: 18px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">특이 리스크 또는 긴급 협조 요청 사항 없음 (정상 추진 중)</td>
         </tr>
       `;
 
@@ -508,11 +802,9 @@ export function buildExecutiveReportHtml(
             <div style="font-family: ${fontBold}; font-size: 11px; font-weight: 700; color: #0284c7; letter-spacing: 0.8px; margin-bottom: 5px;">
               HD HYUNDAI SAMHO · ${escapeHtml(draft.departmentName)}
             </div>
-            <h1 style="font-family: ${fontBold}; font-size: 21px; font-weight: 800; color: #0a2540; margin: 0 0 7px 0; line-height: 1.35; letter-spacing: -0.4px; word-break: keep-all;">
-              ${escapeHtml(draft.reportTitle)}
-            </h1>
+            <h1 style="font-family: ${fontBold}; font-size: 21px; font-weight: 800; color: #0a2540; margin: 0 0 7px 0; line-height: 1.35; letter-spacing: -0.4px; word-break: keep-all;">${escapeHtml(formattedReportTitle)}</h1>
             <div style="font-size: 12.5px; color: #475569; line-height: 1.5; word-break: keep-all;">
-              ${escapeHtml(reportBadge)} &nbsp;|&nbsp; 대상 기간: <strong style="color: #0f172a; font-variant-numeric: tabular-nums;">${escapeHtml(draft.periodLabel)}</strong>
+              ${escapeHtml(reportBadge)} &nbsp;|&nbsp; 대상 기간: <strong style="color: #0f172a; font-variant-numeric: tabular-nums;">${escapeHtml(formattedPeriodLabel)}</strong>
             </div>
           </td>
           <td style="vertical-align: middle; width: 228px;">
@@ -536,15 +828,15 @@ export function buildExecutiveReportHtml(
       <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 22px; font-size: 12px;">
         <tr>
           <td style="width: 14%; padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">문서번호</td>
-          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(draft.docNumber)}</td>
+          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
           <td style="width: 14%; padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성일시</td>
-          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(draft.generatedAt)}</td>
+          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(formattedGeneratedAt)}</td>
         </tr>
         <tr>
           <td style="padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">보고범위</td>
-          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(draft.scopeLabel)}</td>
+          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.scopeLabel))}</td>
           <td style="padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성자</td>
-          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(draft.departmentName)} ${escapeHtml(draft.authorName)}</td>
+          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.departmentName))} ${escapeHtml(cleanReportText(draft.authorName))}</td>
         </tr>
       </table>
 
@@ -576,9 +868,7 @@ export function buildExecutiveReportHtml(
           1. 종합 요약 (Executive Summary)
         </div>
         <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 14px 18px; text-align: left;">
-          <p style="margin: 0; font-size: 13.5px; color: #0f172a; line-height: 1.7; font-weight: 500; word-break: keep-all; overflow-wrap: break-word;">
-            ${escapeHtml(draft.executiveSummary)}
-          </p>
+          <p style="margin: 0; font-size: 13.5px; color: #0f172a; line-height: 1.7; font-weight: 500; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formattedExecutiveSummary)}</p>
           ${highlightsHtml}
         </div>
       </div>
@@ -589,8 +879,8 @@ export function buildExecutiveReportHtml(
           2. 완료 업무 실적 (${draft.completedTasks.length}건)
         </div>
         ${
-          draft.completedOverview
-            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${escapeHtml(draft.completedOverview)}</p>`
+          formattedCompletedOverview
+            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${renderMultilineHtml(formattedCompletedOverview)}</p>`
             : ''
         }
         <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
@@ -614,8 +904,8 @@ export function buildExecutiveReportHtml(
           3. 진행 중인 업무 현황 (${draft.inProgressTasks.length}건)
         </div>
         ${
-          draft.inProgressOverview
-            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${escapeHtml(draft.inProgressOverview)}</p>`
+          formattedInProgressOverview
+            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${renderMultilineHtml(formattedInProgressOverview)}</p>`
             : ''
         }
         <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
@@ -681,10 +971,10 @@ export function buildExecutiveReportHtml(
       ${upcomingSectionHtml}
 
       ${
-        draft.closingNote
+        formattedClosingNote
           ? `
         <div style="margin-top: 20px; padding: 13px 16px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all; overflow-wrap: break-word;">
-          <strong style="color: #0a2540;">[종합 의견]</strong> ${escapeHtml(draft.closingNote)}
+          <strong style="color: #0a2540;">[종합 의견]</strong> ${renderMultilineHtml(formattedClosingNote)}
         </div>
       `
           : ''
@@ -695,12 +985,8 @@ export function buildExecutiveReportHtml(
       <!-- Official Footer -->
       <table style="width: 100%; border-collapse: collapse; margin-top: 24px; border-top: 1px solid #cbd5e1;">
         <tr>
-          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: left; vertical-align: middle; word-break: keep-all;">
-            본 보고서는 HD현대삼호 동반성장부 통합 업무 워크스페이스에서 작성되었습니다.
-          </td>
-          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap;">
-            ${escapeHtml(draft.docNumber)}
-          </td>
+          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: left; vertical-align: middle; word-break: keep-all;">본 보고서는 HD현대삼호 동반성장부 통합 업무 워크스페이스에서 작성되었습니다.</td>
+          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
         </tr>
       </table>
     </div>
@@ -711,7 +997,7 @@ export function buildExecutiveReportHtml(
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <title>${escapeHtml(draft.reportTitle)}</title>
+  <title>${escapeHtml(formattedReportTitle)}</title>
   <style>
     @page { size: A4; margin: 14mm 12mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -728,47 +1014,63 @@ export function buildExecutiveReportHtml(
   return bodyHtml;
 }
 
+function formatPlainTaskDetail(t: ReportTaskItem): string {
+  const ai = cleanReportText(t.aiSummary);
+  const desc = cleanReportText(t.description);
+  const raw = ai && ai !== '-' ? ai : desc ? desc : '-';
+  if (raw === '-') return '-';
+  return formatSentenceText(raw).replace(/\n+/g, ' / ');
+}
+
 export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
   const lines: string[] = [];
+  const formattedTitle = formatSentenceText(draft.reportTitle);
+  const formattedPeriod = formatPureDateString(draft.periodLabel);
+  const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
+  const formattedExecSummary = formatSentenceText(draft.executiveSummary);
+  const formattedCompletedOverview = formatSentenceText(draft.completedOverview);
+  const formattedInProgressOverview = formatSentenceText(draft.inProgressOverview);
+  const formattedClosingNote = formatSentenceText(draft.closingNote);
+
   lines.push(`============================================================`);
-  lines.push(`[HD현대삼호 ${draft.departmentName}] ${draft.reportTitle}`);
-  lines.push(`문서번호: ${draft.docNumber} | 대상기간: ${draft.periodLabel}`);
-  lines.push(`보고범위: ${draft.scopeLabel} | 작성자: ${draft.authorName} | 작성일시: ${draft.generatedAt}`);
+  lines.push(`[HD현대삼호 ${cleanReportText(draft.departmentName)}] ${formattedTitle}`);
+  lines.push(`문서번호: ${cleanReportText(draft.docNumber)} | 대상기간: ${formattedPeriod}`);
+  lines.push(`보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${cleanReportText(draft.authorName)} | 작성일시: ${formattedGeneratedAt}`);
   lines.push(`============================================================`);
   lines.push(
     `■ 업무 현황 요약: 전체 ${draft.metrics.total}건 (완료 ${draft.metrics.completed}건 · 진행 중 ${draft.metrics.inProgress}건 · 완료율 ${draft.metrics.completionRate}% · 핵심 ${draft.metrics.focus}건)`
   );
   lines.push('');
   lines.push(`1. 종합 요약`);
-  lines.push(draft.executiveSummary);
-  for (const h of draft.keyHighlights) {
+  lines.push(formattedExecSummary);
+  for (const h of draft.keyHighlights.map((item) => formatSentenceText(item)).filter(Boolean)) {
     lines.push(`  - ${h}`);
   }
   lines.push('');
   lines.push(`2. 완료 업무 실적 (${draft.completedTasks.length}건)`);
-  if (draft.completedOverview) lines.push(`  ${draft.completedOverview}`);
+  if (formattedCompletedOverview) lines.push(`  ${formattedCompletedOverview}`);
   if (draft.completedTasks.length === 0) {
     lines.push('  - 해당 기간 완료 업무 없음');
   } else {
     for (const t of draft.completedTasks) {
-      const detail = t.aiSummary || t.description || '-';
-      lines.push(
-        `  - [${t.teamName}] ${t.title} (담당: ${t.assignee || '-'}, ${formatTaskSchedule(t)})`
-      );
+      const detail = formatPlainTaskDetail(t);
+      const scheduleStr = formatTaskSchedule(t);
+      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
+      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
       if (detail !== '-') lines.push(`    · ${detail}`);
     }
   }
   lines.push('');
   lines.push(`3. 진행 중인 업무 현황 (${draft.inProgressTasks.length}건)`);
-  if (draft.inProgressOverview) lines.push(`  ${draft.inProgressOverview}`);
+  if (formattedInProgressOverview) lines.push(`  ${formattedInProgressOverview}`);
   if (draft.inProgressTasks.length === 0) {
     lines.push('  - 진행 중인 업무 없음');
   } else {
     for (const t of draft.inProgressTasks) {
-      const detail = t.aiSummary || t.description || '-';
-      lines.push(
-        `  - [${t.teamName}] ${t.title} (담당: ${t.assignee || '-'}, ${formatTaskSchedule(t)})`
-      );
+      const detail = formatPlainTaskDetail(t);
+      const scheduleStr = formatTaskSchedule(t);
+      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
+      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
       if (detail !== '-') lines.push(`    · ${detail}`);
     }
   }
@@ -778,34 +1080,38 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     lines.push(`4. 파트별 추진 현황`);
     for (const ts of draft.teamSummaries) {
       lines.push(
-        `  - ${ts.team} (완료 ${ts.completedCount} / 진행 ${ts.inProgressCount}): ${ts.summary}`
+        `  - ${cleanReportText(ts.team)} (완료 ${ts.completedCount} / 진행 ${ts.inProgressCount}): ${formatSentenceText(ts.summary)}`
       );
     }
   }
 
   lines.push('');
-  lines.push(`5. 주요 이슈 · 협조 요청 및 향후 추진 계획`);
+  lines.push(`${draft.teamSummaries.length > 0 ? '5' : '4'}. 주요 이슈 · 협조 요청 및 향후 추진 계획`);
   if (draft.followUps.length === 0) {
     lines.push('  - 특이 이슈 없음 (정상 추진 중)');
   } else {
     for (const fu of draft.followUps) {
-      lines.push(`  - [${fu.priority}] ${fu.item} (${fu.owner || '-'}): ${fu.action}`);
+      lines.push(
+        `  - [${fu.priority}] ${formatSentenceText(fu.item)} (${cleanReportText(fu.owner) || '-'}): ${formatSentenceText(fu.action)}`
+      );
     }
   }
 
   if (draft.upcomingTasks.length > 0) {
     lines.push('');
-    lines.push(`6. 예정 및 익일 주요 일정 (${draft.upcomingTasks.length}건)`);
+    lines.push(`${draft.teamSummaries.length > 0 ? '6' : '5'}. 예정 및 익일 주요 일정 (${draft.upcomingTasks.length}건)`);
     for (const t of draft.upcomingTasks) {
-      lines.push(
-        `  - [${t.teamName}] ${t.title} (담당: ${t.assignee || '-'}, ${formatTaskSchedule(t)})`
-      );
+      const detail = formatPlainTaskDetail(t);
+      const scheduleStr = formatTaskSchedule(t);
+      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
+      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
+      if (detail !== '-') lines.push(`    · ${detail}`);
     }
   }
 
-  if (draft.closingNote) {
+  if (formattedClosingNote) {
     lines.push('');
-    lines.push(`[종합 의견] ${draft.closingNote}`);
+    lines.push(`[종합 의견] ${formattedClosingNote}`);
   }
   return lines.join('\n');
 }
