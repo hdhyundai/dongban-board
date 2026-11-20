@@ -7,7 +7,7 @@ export interface Member {
   lunarMap?: Record<string, string>;
 }
 
-export type TaskStatus = 'todo' | 'in_progress' | 'completed';
+export type TaskStatus = 'todo' | 'completed';
 
 export interface Task {
   id: string;

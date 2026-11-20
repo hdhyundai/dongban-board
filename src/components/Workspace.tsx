@@ -148,7 +148,7 @@ export default function Workspace() {
                     {" "}
                     {focusTasks.length === 0 ? (
                       <span className="text-[13px] text-[#86868B] font-bold">
-                        진행 중인 포커스 업무가 없습니다.
+                        등록된 포커스 업무가 없습니다.
                       </span>
                     ) : (
                       focusTasks.map((t) => {

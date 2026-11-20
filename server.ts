@@ -540,15 +540,15 @@ const REPORT_AI_SCHEMA = {
     keyHighlights: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
-      description: "오늘 완료된 핵심 성과, 진행 중인 중점 과제, 포커스 일정 등 3~5개의 구체적인 핵심 포인트",
+      description: "진행완료된 핵심 성과, 진행예정 중점 과제, 포커스 일정 등 3~5개의 구체적인 핵심 포인트",
     },
     completedOverview: {
       type: Type.STRING,
-      description: "완료된 업무들의 전반적인 성과와 의의를 정리한 1~2문장",
+      description: "진행완료된 업무들의 전반적인 성과와 의의를 정리한 1~2문장",
     },
     inProgressOverview: {
       type: Type.STRING,
-      description: "현재 진행 중인 업무들의 추진 현황과 핵심 주안점을 정리한 1~2문장",
+      description: "진행예정 업무들의 추진 계획과 핵심 주안점을 정리한 1~2문장",
     },
     taskSummaries: {
       type: Type.ARRAY,
@@ -571,7 +571,7 @@ const REPORT_AI_SCHEMA = {
         type: Type.OBJECT,
         properties: {
           team: { type: Type.STRING, description: "파트명 (예: 기획과, 지원과 등)" },
-          summary: { type: Type.STRING, description: "해당 파트의 완료/진행 핵심 내용 1문장 요약" },
+          summary: { type: Type.STRING, description: "해당 파트의 진행완료/진행예정 핵심 내용 1문장 요약" },
         },
         required: ["team", "summary"],
       },
@@ -596,7 +596,7 @@ const REPORT_AI_SCHEMA = {
         },
         required: ["item", "owner", "action", "priority"],
       },
-      description: "등록된 진행 중 업무·포커스 업무·예정 일정을 바탕으로 도출한 주요 후속 조치 및 익일 중점 추진 계획 (최대 5건)",
+      description: "등록된 진행예정 업무·포커스 업무·향후 일정을 바탕으로 도출한 주요 후속 조치 및 중점 추진 계획 (최대 5건)",
     },
     closingNote: {
       type: Type.STRING,
@@ -669,11 +669,7 @@ async function generateStructuredReportDraft(options: {
   // Determine target tasks for the report period
   const targetTasksRaw = teamScopedTasks.filter((t) => {
     if (reportType === "daily") {
-      return (
-        (t.startDate <= referenceDate && t.endDate >= referenceDate) ||
-        (t.status === "completed" &&
-          (t.endDate === referenceDate || t.startDate === referenceDate))
-      );
+      return t.startDate <= referenceDate && t.endDate >= referenceDate;
     }
     // Weekly: overlaps [referenceDate, periodEndDate]
     return t.startDate <= periodEndDate && t.endDate >= referenceDate;
@@ -696,10 +692,9 @@ async function generateStructuredReportDraft(options: {
     .slice(0, 8);
 
   const toReportItem = (t: any, forceTodo = false): ReportTaskItem => {
-    const effectiveTime = referenceDate === todayStr ? currentHHMM : undefined;
     const status = forceTodo
       ? "todo"
-      : resolveTaskStatus(t, referenceDate, effectiveTime);
+      : resolveTaskStatus(t, todayStr, currentHHMM);
     return {
       id: String(t.id || ""),
       teamId: String(t.teamId || ""),
@@ -727,18 +722,13 @@ async function generateStructuredReportDraft(options: {
     });
 
   const completedTasks = targetItems.filter((t) => t.status === "completed");
-  const inProgressTasks = targetItems.filter((t) => t.status === "in_progress");
-  const todoInPeriod = targetItems.filter((t) => t.status === "todo");
-  const upcomingTasks = [
-    ...todoInPeriod,
-    ...upcomingTasksRaw.map((t) => toReportItem(t, true)),
-  ];
+  const inProgressTasks = targetItems.filter((t) => t.status === "todo");
+  const upcomingTasks = upcomingTasksRaw.map((t) => toReportItem(t, true));
 
-  // For daily reports, any task scheduled today still in 'todo' belongs to upcoming/planned or inProgress count
   const totalCount = targetItems.length;
   const completedCount = completedTasks.length;
   const inProgressCount = inProgressTasks.length;
-  const todoCount = todoInPeriod.length;
+  const todoCount = inProgressCount;
   const focusCount = targetItems.filter((t) => t.isFocus).length;
   const completionRate =
     totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
@@ -799,13 +789,13 @@ async function generateStructuredReportDraft(options: {
   );
 
   const systemInstruction = `당신은 HD현대삼호 동반성장부의 수석 기획·보고 담당 AI입니다.
-실제 캘린더에 등록된 태스크 데이터(완료 업무, 진행 중인 업무, 예정 일정)만을 근거로, 임원 및 부서장에게 즉시 보고할 수 있는 완성도 높은 공식 업무 보고서 초안을 JSON으로 작성합니다.
+실제 캘린더에 등록된 태스크 데이터(진행완료 업무, 진행예정 업무, 향후 일정)만을 근거로, 임원 및 부서장에게 즉시 보고할 수 있는 완성도 높은 공식 업무 보고서 초안을 JSON으로 작성합니다.
 
 작성 원칙:
 1. 사실 기반 엄수: 입력 데이터에 없는 업무, 수치, 담당자를 절대 창작하거나 과장하지 마십시오.
-2. 명확한 구분: '완료된 업무(실적)'와 '진행 중인 업무(추진 현황)'를 분명하게 구분해 서술하십시오.
-3. 간결하고 품격 있는 보고서 문체: 대기업 공식 보고서에 걸맞은 간결한 개조식/명사형 종결(~완료, ~추진 중, ~예정)과 객관적 서술체를 사용하십시오.
-4. 빈 구간 처리: 완료 업무나 진행 중 업무가 0건인 경우 억지로 지어내지 말고, 현재 등록된 업무 기준 현황을 담백하게 기술하십시오.
+2. 명확한 구분: 날짜가 지난 업무는 '진행완료', 날짜가 지나지 않은 업무는 '진행예정'으로만 구분해 서술하고, '진행중'이라는 표현은 사용하지 마십시오.
+3. 간결하고 품격 있는 보고서 문체: 대기업 공식 보고서에 걸맞은 간결한 개조식/명사형 종결(~완료, ~예정)과 객관적 서술체를 사용하십시오.
+4. 빈 구간 처리: 진행완료 업무나 진행예정 업무가 0건인 경우 억지로 지어내지 말고, 현재 등록된 업무 기준 현황을 담백하게 기술하십시오.
 5. taskSummaries에는 입력된 completedTasks, inProgressTasks, upcomingTasks의 id에 대해 원문 메모(description)를 정돈한 간결한 1줄 설명을 제공하십시오. 메모가 '-'이면 제목과 일정/장소 정보를 바탕으로 1줄 이내로 정리하되 없는 사실은 넣지 마십시오.
 6. 추가 강조 사항(customContext)이 제공된 경우 종합 요약 또는 후속 조치에 자연스럽게 반영하십시오.
 7. 날짜 및 서식 표기: 문장 내에 연월일 또는 월일(기간 포함)이 들어갈 경우 슬래시(/)와 단일 괄호로 통일해 표기하십시오(예: (11/19), (2026/11/19), (11/23~24)). 이미 괄호 안에 날짜가 있으면 중복 괄호를 쓰지 마십시오. 또한 모든 항목의 시작과 끝에 불필요한 줄바꿈(빈 줄)을 절대 넣지 마십시오.`;
@@ -887,7 +877,7 @@ async function generateStructuredReportDraft(options: {
     inProgressCount: counts.inProgress,
     summary:
       aiTeamSummaryMap.get(team) ||
-      `완료 ${counts.completed}건, 진행 중 ${counts.inProgress}건 정상 추진 중`,
+      `진행완료 ${counts.completed}건, 진행예정 ${counts.inProgress}건`,
   }));
 
   const followUps = Array.isArray(parsed.followUps)
@@ -907,7 +897,7 @@ async function generateStructuredReportDraft(options: {
   const defaultTitle =
     reportType === "weekly"
       ? "HD현대삼호 동반성장부 주간 업무 현황 및 계획 보고"
-      : "HD현대삼호 동반성장부 일일 업무 실적 및 진행 현황 보고";
+      : "HD현대삼호 동반성장부 일일 업무 실적 및 예정 현황 보고";
 
   return {
     reportType,
@@ -937,7 +927,7 @@ async function generateStructuredReportDraft(options: {
             reportType === "weekly"
               ? `(${slashRefDate}~${slashPeriodEndDate})`
               : `(${slashRefDate})`
-          } 기준 총 ${totalCount}건의 업무 중 ${completedCount}건이 완료되었으며, ${inProgressCount}건이 정상 진행 중입니다.`,
+          } 기준 총 ${totalCount}건의 업무 중 진행완료 ${completedCount}건, 진행예정 ${inProgressCount}건입니다.`,
     keyHighlights: Array.isArray(parsed.keyHighlights)
       ? parsed.keyHighlights
           .map((h: any) => normalizeSentenceDates(cleanReportText(h)))

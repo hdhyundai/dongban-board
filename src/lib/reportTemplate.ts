@@ -1,4 +1,4 @@
-export type ReportTaskStatus = 'todo' | 'in_progress' | 'completed';
+export type ReportTaskStatus = 'todo' | 'completed';
 export type ReportType = 'daily' | 'weekly';
 
 export interface ReportTaskItem {
@@ -109,33 +109,25 @@ export function resolveTaskStatus(
     startTime?: string;
     endTime?: string;
   },
-  referenceDate: string,
+  currentDateStr: string,
   currentTimeHHMM?: string
 ): ReportTaskStatus {
-  if (
-    task.status === 'completed' ||
-    task.status === 'in_progress' ||
-    task.status === 'todo'
-  ) {
-    return task.status;
-  }
+  const endDate = String(task.endDate || task.startDate || '').trim();
+  if (!endDate) return 'todo';
 
-  // Automatic status inference for tasks without an explicit status flag
-  if (task.endDate < referenceDate) {
+  // 날짜가 지났으면 진행완료
+  if (endDate < currentDateStr) {
     return 'completed';
   }
-  if (task.startDate > referenceDate) {
+  // 날짜가 아직 안 지났으면 진행예정
+  if (endDate > currentDateStr) {
     return 'todo';
   }
-  if (
-    task.endDate === referenceDate &&
-    task.endTime &&
-    currentTimeHHMM &&
-    task.endTime <= currentTimeHHMM
-  ) {
+  // 당일 종료 일정: 종료 시간이 지났으면 진행완료, 아직 안 지났으면 진행예정
+  if (task.endTime && currentTimeHHMM && task.endTime <= currentTimeHHMM) {
     return 'completed';
   }
-  return 'in_progress';
+  return 'todo';
 }
 
 export function escapeHtml(str: string | undefined | null): string {
@@ -709,7 +701,7 @@ export function buildExecutiveReportHtml(
             (ts, idx) => `
           <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
             <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; font-weight: 700; color: ${getTeamColor(undefined, ts.team)}; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; white-space: nowrap;">${escapeHtml(cleanReportText(ts.team))}</td>
-            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; width: 18%; font-variant-numeric: tabular-nums; white-space: nowrap;">완료 <strong style="color: #047857;">${ts.completedCount}</strong> <span style="color: #94a3b8;">/</span> 진행 <strong style="color: #1d4ed8;">${ts.inProgressCount}</strong></td>
+            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; width: 18%; font-variant-numeric: tabular-nums; white-space: nowrap;">진행완료 <strong style="color: #047857;">${ts.completedCount}</strong> <span style="color: #94a3b8;">/</span> 진행예정 <strong style="color: #1d4ed8;">${ts.inProgressCount}</strong></td>
             <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(ts.summary))}</td>
           </tr>
         `
@@ -848,11 +840,11 @@ export function buildExecutiveReportHtml(
             <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #0a2540; font-variant-numeric: tabular-nums;">${draft.metrics.total}건</div>
           </td>
           <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #f0fdf4; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #166534; margin-bottom: 4px;">완료 업무</div>
+            <div style="font-size: 11px; font-weight: 700; color: #166534; margin-bottom: 4px;">진행완료</div>
             <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #15803d; font-variant-numeric: tabular-nums;">${draft.metrics.completed}건</div>
           </td>
           <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #eff6ff; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #1e40af; margin-bottom: 4px;">진행 중 업무</div>
+            <div style="font-size: 11px; font-weight: 700; color: #1e40af; margin-bottom: 4px;">진행예정</div>
             <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #1d4ed8; font-variant-numeric: tabular-nums;">${draft.metrics.inProgress}건</div>
           </td>
           <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #fffbeb; text-align: center; vertical-align: middle; word-break: keep-all;">
@@ -876,7 +868,7 @@ export function buildExecutiveReportHtml(
       <!-- Section 2: Completed Tasks -->
       <div style="margin-bottom: 24px;">
         <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 8px; word-break: keep-all;">
-          2. 완료 업무 실적 (${draft.completedTasks.length}건)
+          2. 진행완료 업무 실적 (${draft.completedTasks.length}건)
         </div>
         ${
           formattedCompletedOverview
@@ -893,15 +885,15 @@ export function buildExecutiveReportHtml(
             </tr>
           </thead>
           <tbody>
-            ${renderTaskRows(draft.completedTasks, '해당 기간 완료로 집계된 업무가 없습니다.')}
+            ${renderTaskRows(draft.completedTasks, '해당 기간 진행완료 업무가 없습니다.')}
           </tbody>
         </table>
       </div>
 
-      <!-- Section 3: In-Progress Tasks -->
+      <!-- Section 3: Planned Tasks -->
       <div style="margin-bottom: 24px;">
         <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 8px; word-break: keep-all;">
-          3. 진행 중인 업무 현황 (${draft.inProgressTasks.length}건)
+          3. 진행예정 업무 현황 (${draft.inProgressTasks.length}건)
         </div>
         ${
           formattedInProgressOverview
@@ -913,12 +905,12 @@ export function buildExecutiveReportHtml(
             <tr style="background-color: #0a2540; color: #ffffff;">
               <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">담당</th>
               <th style="width: 26%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">업무명</th>
-              <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">진행 현황 및 세부내용</th>
+              <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">주요 추진 내용 및 세부사항</th>
               <th style="width: 17%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">기간 / 장소</th>
             </tr>
           </thead>
           <tbody>
-            ${renderTaskRows(draft.inProgressTasks, '현재 진행 중인 업무가 없습니다.')}
+            ${renderTaskRows(draft.inProgressTasks, '현재 진행예정 업무가 없습니다.')}
           </tbody>
         </table>
       </div>
@@ -1038,7 +1030,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
   lines.push(`보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${cleanReportText(draft.authorName)} | 작성일시: ${formattedGeneratedAt}`);
   lines.push(`============================================================`);
   lines.push(
-    `■ 업무 현황 요약: 전체 ${draft.metrics.total}건 (완료 ${draft.metrics.completed}건 · 진행 중 ${draft.metrics.inProgress}건 · 완료율 ${draft.metrics.completionRate}% · 핵심 ${draft.metrics.focus}건)`
+    `■ 업무 현황 요약: 전체 ${draft.metrics.total}건 (진행완료 ${draft.metrics.completed}건 · 진행예정 ${draft.metrics.inProgress}건 · 완료율 ${draft.metrics.completionRate}% · 핵심 ${draft.metrics.focus}건)`
   );
   lines.push('');
   lines.push(`1. 종합 요약`);
@@ -1047,10 +1039,10 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     lines.push(`  - ${h}`);
   }
   lines.push('');
-  lines.push(`2. 완료 업무 실적 (${draft.completedTasks.length}건)`);
+  lines.push(`2. 진행완료 업무 실적 (${draft.completedTasks.length}건)`);
   if (formattedCompletedOverview) lines.push(`  ${formattedCompletedOverview}`);
   if (draft.completedTasks.length === 0) {
-    lines.push('  - 해당 기간 완료 업무 없음');
+    lines.push('  - 해당 기간 진행완료 업무 없음');
   } else {
     for (const t of draft.completedTasks) {
       const detail = formatPlainTaskDetail(t);
@@ -1061,10 +1053,10 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     }
   }
   lines.push('');
-  lines.push(`3. 진행 중인 업무 현황 (${draft.inProgressTasks.length}건)`);
+  lines.push(`3. 진행예정 업무 현황 (${draft.inProgressTasks.length}건)`);
   if (formattedInProgressOverview) lines.push(`  ${formattedInProgressOverview}`);
   if (draft.inProgressTasks.length === 0) {
-    lines.push('  - 진행 중인 업무 없음');
+    lines.push('  - 진행예정 업무 없음');
   } else {
     for (const t of draft.inProgressTasks) {
       const detail = formatPlainTaskDetail(t);
@@ -1080,7 +1072,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     lines.push(`4. 파트별 추진 현황`);
     for (const ts of draft.teamSummaries) {
       lines.push(
-        `  - ${cleanReportText(ts.team)} (완료 ${ts.completedCount} / 진행 ${ts.inProgressCount}): ${formatSentenceText(ts.summary)}`
+        `  - ${cleanReportText(ts.team)} (진행완료 ${ts.completedCount} / 진행예정 ${ts.inProgressCount}): ${formatSentenceText(ts.summary)}`
       );
     }
   }

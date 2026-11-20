@@ -15,15 +15,13 @@ import {
   Trash2,
   AlertCircle,
   CheckCircle2,
-  Clock,
   Circle,
   Calendar as CalendarIcon,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAppStore } from "../../store/useAppStore";
 import { TEAMS } from "../../lib/constants";
-import { api } from "../../lib/api";
-import { Task, TaskStatus } from "../../types";
+import { TaskStatus } from "../../types";
 import {
   AIReportDraft,
   ReportFollowUpItem,
@@ -41,25 +39,17 @@ interface AIReportModalProps {
 
 const STATUS_META: Record<
   TaskStatus,
-  { label: string; next: TaskStatus; textClass: string; bgClass: string }
+  { label: string; textClass: string; bgClass: string }
 > = {
   completed: {
-    label: "완료",
-    next: "in_progress",
+    label: "진행완료",
     textClass: "text-emerald-700",
-    bgClass: "bg-emerald-50 border-emerald-200 hover:bg-emerald-100",
-  },
-  in_progress: {
-    label: "진행중",
-    next: "completed",
-    textClass: "text-blue-700",
-    bgClass: "bg-blue-50 border-blue-200 hover:bg-blue-100",
+    bgClass: "bg-emerald-50 border-emerald-200",
   },
   todo: {
-    label: "예정",
-    next: "in_progress",
-    textClass: "text-slate-600",
-    bgClass: "bg-slate-100 border-slate-200 hover:bg-slate-200",
+    label: "진행예정",
+    textClass: "text-blue-700",
+    bgClass: "bg-blue-50 border-blue-200",
   },
 };
 
@@ -140,26 +130,17 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
         if (teamFilter !== "all" && t.teamId !== teamFilter) return false;
         if (!t.startDate || !t.endDate) return false;
         if (reportType === "daily") {
-          return (
-            (t.startDate <= referenceDate && t.endDate >= referenceDate) ||
-            (t.status === "completed" &&
-              (t.endDate === referenceDate || t.startDate === referenceDate))
-          );
+          return t.startDate <= referenceDate && t.endDate >= referenceDate;
         }
         return t.startDate <= endRange && t.endDate >= referenceDate;
       })
       .map((t) => ({
         task: t,
-        effectiveStatus: resolveTaskStatus(
-          t,
-          referenceDate,
-          referenceDate === todayStr ? currentHHMM : undefined
-        ),
+        effectiveStatus: resolveTaskStatus(t, todayStr, currentHHMM),
       }))
       .sort((a, b) => {
         if (a.effectiveStatus !== b.effectiveStatus) {
-          const order = { completed: 0, in_progress: 1, todo: 2 };
-          return order[a.effectiveStatus] - order[b.effectiveStatus];
+          return a.effectiveStatus === "completed" ? -1 : 1;
         }
         return `${a.task.startDate || ""} ${a.task.startTime || ""}`.localeCompare(
           `${b.task.startDate || ""} ${b.task.startTime || ""}`
@@ -169,34 +150,18 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
 
   const liveCounts = useMemo(() => {
     let completed = 0;
-    let inProgress = 0;
-    let todo = 0;
+    let planned = 0;
     for (const item of relevantTasks) {
       if (item.effectiveStatus === "completed") completed++;
-      else if (item.effectiveStatus === "in_progress") inProgress++;
-      else todo++;
+      else planned++;
     }
-    return { total: relevantTasks.length, completed, inProgress, todo };
+    return { total: relevantTasks.length, completed, planned };
   }, [relevantTasks]);
 
   const previewHtml = useMemo(() => {
     if (!draft) return "";
     return buildExecutiveReportHtml(draft, { includeCta: false });
   }, [draft]);
-
-  const handleToggleTaskStatus = async (task: Task, currentStatus: TaskStatus) => {
-    const nextStatus = STATUS_META[currentStatus].next;
-    try {
-      await api.saveTask(task.id, { ...task, status: nextStatus });
-      addToast(
-        `'${task.title}' 상태를 [${STATUS_META[nextStatus].label}]로 변경했습니다.`,
-        "success"
-      );
-    } catch (err) {
-      console.error(err);
-      addToast("상태 변경 저장 중 오류가 발생했습니다.", "error");
-    }
-  };
 
   const handleGenerateReport = async () => {
     setIsGenerating(true);
@@ -213,13 +178,9 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
           if (teamFilter !== "all" && t.teamId !== teamFilter) return false;
           const overlapsPeriod =
             t.startDate <= periodEnd && t.endDate >= referenceDate;
-          const completedOnDay =
-            reportType === "daily" &&
-            t.status === "completed" &&
-            (t.endDate === referenceDate || t.startDate === referenceDate);
           const isUpcoming =
             t.startDate > periodEnd && t.startDate <= upcomingEnd;
-          return overlapsPeriod || completedOnDay || isUpcoming;
+          return overlapsPeriod || isUpcoming;
         })
         .map((t) => ({
           id: t.id,
@@ -467,7 +428,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                 AI 업무 보고서 작성
               </h2>
               <p className="text-[12px] text-slate-500 truncate">
-                등록된 태스크 상태(완료 · 진행 중)를 자동 분류하여 공식 보고서 초안을 생성합니다
+                일정 날짜를 기준으로 진행완료 · 진행예정을 자동 분류하여 공식 보고서 초안을 생성합니다
               </p>
             </div>
           </div>
@@ -590,12 +551,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     반영 대상 태스크 ({liveCounts.total}건)
                   </span>
                   <span className="text-[11px] text-slate-500 tabular-nums">
-                    완료 {liveCounts.completed} · 진행 {liveCounts.inProgress}
-                    {liveCounts.todo > 0 ? ` · 예정 ${liveCounts.todo}` : ""}
+                    진행완료 {liveCounts.completed} · 진행예정 {liveCounts.planned}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mb-2.5">
-                  각 업무의 상태 버튼을 클릭하면 즉시 완료/진행중이 변경됩니다.
+                  날짜가 지난 일정은 진행완료, 아직 지나지 않은 일정은 진행예정으로 자동 분류됩니다.
                 </p>
 
                 {relevantTasks.length === 0 ? (
@@ -626,23 +586,16 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleToggleTaskStatus(task, effectiveStatus)
-                            }
-                            title="클릭하여 상태 전환"
-                            className={`px-2 py-1 text-[11px] font-bold rounded border transition-colors shrink-0 cursor-pointer flex items-center gap-1 whitespace-nowrap ${meta.bgClass} ${meta.textClass}`}
+                          <span
+                            className={`px-2 py-1 text-[11px] font-bold rounded border shrink-0 flex items-center gap-1 whitespace-nowrap ${meta.bgClass} ${meta.textClass}`}
                           >
                             {effectiveStatus === "completed" ? (
                               <CheckCircle2 className="w-3 h-3" />
-                            ) : effectiveStatus === "in_progress" ? (
-                              <Clock className="w-3 h-3" />
                             ) : (
                               <Circle className="w-3 h-3" />
                             )}
                             {meta.label}
-                          </button>
+                          </span>
                         </div>
                       );
                     })}
@@ -934,8 +887,8 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     공식 업무 보고서 초안 준비 완료
                   </h3>
                   <p className="text-[13.5px] text-slate-600 max-w-md mx-auto leading-relaxed mb-6">
-                    좌측에서 기준일과 태스크 상태(완료 · 진행중)를 확인한 뒤 버튼을 누르면,
-                    결재란·성과 요약·완료/진행 표·후속 계획이 포함된 공식 보고서 초안을 AI가 작성합니다.
+                    좌측에서 기준일과 일정 현황(진행완료 · 진행예정)을 확인한 뒤 버튼을 누르면,
+                    결재란·성과 요약·진행완료/진행예정 표·후속 계획이 포함된 공식 보고서 초안을 AI가 작성합니다.
                   </p>
 
                   <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-6 text-left">
@@ -946,15 +899,15 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       </div>
                     </div>
                     <div className="border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
-                      <div className="text-[11px] font-semibold text-emerald-700">완료 업무</div>
+                      <div className="text-[11px] font-semibold text-emerald-700">진행완료</div>
                       <div className="text-[20px] font-bold text-emerald-700 tabular-nums mt-0.5">
                         {liveCounts.completed}건
                       </div>
                     </div>
                     <div className="border border-blue-200 rounded-lg p-3 bg-blue-50/50">
-                      <div className="text-[11px] font-semibold text-blue-700">진행 중</div>
+                      <div className="text-[11px] font-semibold text-blue-700">진행예정</div>
                       <div className="text-[20px] font-bold text-blue-700 tabular-nums mt-0.5">
-                        {liveCounts.inProgress}건
+                        {liveCounts.planned}건
                       </div>
                     </div>
                   </div>
@@ -1076,7 +1029,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   {/* 2. Completed Tasks */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-200">
                     <label className="block text-[13px] font-bold text-[#0A2540]">
-                      2. 완료 업무 실적 ({draft.completedTasks.length}건)
+                      2. 진행완료 업무 실적 ({draft.completedTasks.length}건)
                     </label>
                     <input
                       type="text"
@@ -1084,7 +1037,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       onChange={(e) =>
                         updateDraftField("completedOverview", e.target.value)
                       }
-                      placeholder="완료 업무 총평"
+                      placeholder="진행완료 업무 총평"
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[12.5px] text-slate-900"
                     />
                     {draft.completedTasks.map((t) => (
@@ -1107,10 +1060,10 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     ))}
                   </div>
 
-                  {/* 3. In-Progress Tasks */}
+                  {/* 3. Planned Tasks */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-200">
                     <label className="block text-[13px] font-bold text-[#0A2540]">
-                      3. 진행 중인 업무 현황 ({draft.inProgressTasks.length}건)
+                      3. 진행예정 업무 현황 ({draft.inProgressTasks.length}건)
                     </label>
                     <input
                       type="text"
@@ -1118,7 +1071,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       onChange={(e) =>
                         updateDraftField("inProgressOverview", e.target.value)
                       }
-                      placeholder="진행 중 업무 총평"
+                      placeholder="진행예정 업무 총평"
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[12.5px] text-slate-900"
                     />
                     {draft.inProgressTasks.map((t) => (

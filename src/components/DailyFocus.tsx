@@ -1,4 +1,3 @@
-import type { MouseEvent } from "react";
 import {
   Calendar as CalendarIcon,
   MapPin,
@@ -9,16 +8,14 @@ import {
   Star,
   Plus,
   CheckCircle2,
-  Clock,
   Circle,
   FileText,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { TEAMS, getHoliday } from "../lib/constants";
 import { formatDateForInput, cn } from "../lib/utils";
-import { api } from "../lib/api";
 import { resolveTaskStatus } from "../lib/reportTemplate";
-import { Task, TaskStatus } from "../types";
+import { Task } from "../types";
 import { format } from "date-fns";
 
 interface DailyFocusProps {
@@ -40,26 +37,11 @@ export default function DailyFocus({
   onCloseMobile,
   onToggleMobile,
 }: DailyFocusProps) {
-  const { selectedDate, selectedTaskId, addToast } = useAppStore();
+  const { selectedDate, selectedTaskId } = useAppStore();
   const dateStr = formatDateForInput(selectedDate);
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const currentHHMM = format(new Date(), "HH:mm");
   const isHol = getHoliday(dateStr);
-
-  const handleCycleStatus = async (e: MouseEvent, task: Task, current: TaskStatus) => {
-    e.stopPropagation();
-    const next: TaskStatus =
-      current === "completed" ? "in_progress" : "completed";
-    try {
-      await api.saveTask(task.id, { ...task, status: next });
-      addToast(
-        next === "completed" ? "업무를 완료 처리했습니다." : "업무를 진행 중으로 변경했습니다.",
-        "success"
-      );
-    } catch {
-      addToast("상태 변경에 실패했습니다.", "error");
-    }
-  };
 
   let dayTasks = filteredTasks
     .filter((t) => t.startDate <= dateStr && t.endDate >= dateStr)
@@ -169,51 +151,34 @@ export default function DailyFocus({
                   {(() => {
                     const effectiveStatus = resolveTaskStatus(
                       t,
-                      dateStr,
-                      dateStr === todayStr ? currentHHMM : undefined
+                      todayStr,
+                      currentHHMM
                     );
+                    const isCompleted = effectiveStatus === "completed";
                     return (
                       <div className="flex justify-between items-start gap-2">
-                        <h4
-                          className={cn(
-                            "font-bold text-[14px] leading-tight flex items-center gap-1.5",
-                            effectiveStatus === "completed"
-                              ? "text-[#64748B] line-through decoration-emerald-500/60"
-                              : "text-[#1D1D1F]"
-                          )}
-                        >
+                        <h4 className="font-bold text-[14px] leading-tight text-[#1D1D1F] flex items-center gap-1.5">
                           {t.title}{" "}
                           {t.isFocus && (
                             <Star className="w-3.5 h-3.5 text-[#FF9500] fill-[#FF9500] mb-px shrink-0" />
                           )}
                         </h4>
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => handleCycleStatus(e, t, effectiveStatus)}
-                            title="클릭하여 완료 / 진행중 전환"
+                          <span
                             className={cn(
-                              "text-[10.5px] font-bold px-1.5 py-0.5 rounded-[4px] border flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap",
-                              effectiveStatus === "completed"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                                : effectiveStatus === "in_progress"
-                                  ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
-                                  : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
+                              "text-[10.5px] font-bold px-1.5 py-0.5 rounded-[4px] border flex items-center gap-0.5 whitespace-nowrap",
+                              isCompleted
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-blue-50 text-blue-700 border-blue-200"
                             )}
                           >
-                            {effectiveStatus === "completed" ? (
+                            {isCompleted ? (
                               <CheckCircle2 className="w-3 h-3" />
-                            ) : effectiveStatus === "in_progress" ? (
-                              <Clock className="w-3 h-3" />
                             ) : (
                               <Circle className="w-3 h-3" />
                             )}
-                            {effectiveStatus === "completed"
-                              ? "완료"
-                              : effectiveStatus === "in_progress"
-                                ? "진행중"
-                                : "예정"}
-                          </button>
+                            {isCompleted ? "진행완료" : "진행예정"}
+                          </span>
                           <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded-[4px] ${team.bg} ${team.text} border ${team.border} whitespace-nowrap`}
                           >
