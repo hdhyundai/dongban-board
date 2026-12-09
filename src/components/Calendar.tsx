@@ -23,6 +23,7 @@ import {
   getBirthdayThisYear,
 } from "../lib/utils";
 import { Task } from "../types";
+import { WORKSPACE_ART } from "../lib/visualAssets";
 interface CalendarProps {
   filteredTasks: Task[];
   onOpenTaskModal: (date: Date) => void;
@@ -41,6 +42,7 @@ export default function Calendar({
   const [moreTasksDate, setMoreTasksDate] = useState<Date | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [hideNames, setHideNames] = useState(false);
+  const [canvasFailed, setCanvasFailed] = useState(false);
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
   const handlePrevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
@@ -123,13 +125,13 @@ export default function Calendar({
           }}
           onDoubleClick={() => isCurrentMonth && onOpenTaskModal(cellDate)}
           className={cn(
-            "relative border-r border-b border-gray-200 transition-colors p-0.5 sm:p-1.5 flex flex-col h-full overflow-hidden",
+            "relative border-r border-b border-[#DDE6F0]/90 transition-colors p-0.5 sm:p-1.5 flex flex-col h-full overflow-hidden",
             isCurrentMonth
-              ? "bg-white active:scale-95 hover:bg-gray-50 cursor-pointer"
-              : "bg-[#F9F9FB] text-black/15",
+              ? "bg-white/74 active:scale-[0.99] hover:bg-white/94 cursor-pointer"
+              : "bg-[#F3F7FB]/74 text-black/15",
             isSelected &&
               isCurrentMonth &&
-              "ring-2 ring-inset ring-[#007AFF] z-10 bg-[#007AFF]/5 rounded-[4px]",
+              "ring-2 ring-inset ring-[#007AFF] z-10 bg-[#EAF4FF]/88 rounded-[4px]",
           )}
         >
           {" "}
@@ -253,9 +255,8 @@ export default function Calendar({
     return cells;
   };
   return (
-    <div className="bg-white rounded-none sm:rounded-[28px] sm:shadow-sm flex-1 flex flex-col overflow-hidden min-h-0 border-b sm:border border-gray-300 border-x-0">
-      {" "}
-      <div className="relative flex flex-col md:flex-row items-center justify-between px-3 sm:px-4 md:px-5 border-b border-gray-200 h-[58px] shrink-0 bg-white">
+    <div className="bg-white rounded-none sm:rounded-[28px] sm:shadow-[0_12px_36px_rgba(10,37,64,0.08)] flex-1 flex flex-col overflow-hidden min-h-0 border-b sm:border border-[#D5E1EC] border-x-0">
+      <div className="relative flex flex-col md:flex-row items-center justify-between px-3 sm:px-4 md:px-5 border-b border-[#DDE7F0] h-[58px] shrink-0 bg-gradient-to-r from-[#F5FAFF] via-white to-[#F2F9F9]">
         <div
           ref={containerRef}
           className="flex justify-start items-center gap-2 sm:gap-3 min-w-0 order-2 md:order-1 w-full md:w-auto overflow-hidden z-10"
@@ -352,8 +353,7 @@ export default function Calendar({
           ))}
         </div>
       </div>{" "}
-      <div className="grid grid-cols-7 border-b border-gray-200 shrink-0 bg-[#F9F9FB] ">
-        {" "}
+      <div className="grid grid-cols-7 border-b border-[#DDE7F0] shrink-0 bg-[#F2F6FA]/95">
         {["일", "월", "화", "수", "목", "금", "토"].map((day, i) => (
           <div
             key={day}
@@ -363,21 +363,30 @@ export default function Calendar({
                 ? "text-[#FF3B30]"
                 : i === 6
                   ? "text-[#007AFF]"
-                  : "text-[#3A3A3C]",
+                  : "text-[#334155]",
             )}
           >
-            {" "}
-            {day}{" "}
+            {day}
           </div>
-        ))}{" "}
-      </div>{" "}
-      <div className="flex-1 overflow-y-auto min-h-0 bg-white no-scrollbar">
-        {" "}
-        <div className="grid grid-cols-7 grid-rows-6 h-full min-h-[60vh] sm:min-h-[500px] md:min-h-[600px] xl:min-h-[650px] border-l border-t border-gray-200 ">
-          {" "}
-          {renderCells()}{" "}
-        </div>{" "}
-      </div>{" "}
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto min-h-0 bg-white no-scrollbar relative">
+        {/* Subtle High-Key Watercolor Horizon & Maritime Compass Backdrop */}
+        {!canvasFailed && (
+          <img
+            src={WORKSPACE_ART.maritimeCanvas}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            onError={() => setCanvasFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover object-bottom opacity-65 pointer-events-none select-none z-0"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-b from-white/70 via-white/55 to-white/40 pointer-events-none z-0" />
+        <div className="relative z-10 grid grid-cols-7 grid-rows-6 h-full min-h-[60vh] sm:min-h-[500px] md:min-h-[600px] xl:min-h-[650px] border-l border-t border-[#DDE6F0]/90">
+          {renderCells()}
+        </div>
+      </div>
       {moreTasksDate && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-transparent"

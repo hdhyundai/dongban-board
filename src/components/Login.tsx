@@ -7,6 +7,8 @@ import {
 import { auth } from "../lib/firebase";
 import { useAppStore } from "../store/useAppStore";
 import { Calendar, Loader } from "lucide-react";
+import { WORKSPACE_ART } from "../lib/visualAssets";
+
 export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -16,6 +18,7 @@ export default function Login() {
   const [pwdOld, setPwdOld] = useState("");
   const [pwdNew, setPwdNew] = useState("");
   const [pwdConfirm, setPwdConfirm] = useState("");
+  const [bgFailed, setBgFailed] = useState(false);
   const { addToast } = useAppStore();
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,73 +78,81 @@ export default function Login() {
     }
   };
   return (
-    <div className="fixed inset-0 bg-[#F2F2F7] z-[200] flex items-center justify-center">
-      {" "}
-      <div className="bg-white p-8 md:p-10 rounded-[32px] shadow-[0_20px_40px_rgba(0,0,0,0.08)] border border-gray-200 w-full max-w-[400px] mx-4 animate-in fade-in zoom-in-95 duration-300">
-        {" "}
-        <div className="flex flex-col items-center mb-8">
-          {" "}
-          <div className="w-14 h-14 rounded-[16px] bg-gradient-to-br from-[#007AFF] to-[#0056b3] flex items-center justify-center shadow-lg mb-4">
-            {" "}
-            <Calendar className="text-white w-7 h-7" />{" "}
-          </div>{" "}
-          <h2 className="text-[22px] font-bold text-[#1D1D1F] tracking-tight text-center">
+    <div className="fixed inset-0 bg-[#0A2540] z-[200] flex items-center justify-center overflow-hidden">
+      {/* Scenic Shipyard Harbor Backdrop */}
+      {!bgFailed && (
+        <img
+          src={WORKSPACE_ART.shipyardPanorama}
+          alt="HD현대삼호 조선소와 영암만 항만 전경"
+          referrerPolicy="no-referrer"
+          onError={() => setBgFailed(true)}
+          className="absolute inset-0 w-full h-full object-cover object-center scale-105"
+        />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-br from-[#071D3B]/72 via-[#0B2D59]/52 to-[#071D3B]/76 backdrop-blur-[2px]" />
+
+      <div className="relative z-10 bg-white/95 backdrop-blur-xl p-8 md:p-10 rounded-[30px] shadow-[0_24px_64px_rgba(7,29,59,0.34)] border border-white/80 w-full max-w-[420px] mx-4 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+        <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-[#002C6C] via-[#007AFF] to-[#0D9488]" />
+        <div className="flex flex-col items-center mb-7">
+          <img
+            src="/ci.png"
+            alt="HD Hyundai Samho"
+            className="h-7 object-contain mb-4 opacity-95"
+          />
+          <div className="w-13 h-13 rounded-[16px] bg-gradient-to-br from-[#003E8A] to-[#007AFF] flex items-center justify-center shadow-[0_8px_20px_rgba(0,122,255,0.32)] mb-3.5">
+            <Calendar className="text-white w-6 h-6" />
+          </div>
+          <h2 className="text-[22px] font-bold text-[#0F172A] tracking-tight text-center">
             동반성장부 워크스페이스
-          </h2>{" "}
-          <p className="text-[14px] text-[#48484A] font-medium mt-1">
+          </h2>
+          <p className="text-[13.5px] text-[#475569] font-medium mt-1 text-center">
             사내 관리자에게 부여받은 계정으로 로그인해주세요.
-          </p>{" "}
-        </div>{" "}
+          </p>
+        </div>
         <form onSubmit={handleLogin} className="flex flex-col gap-4">
-          {" "}
           <div>
-            {" "}
-            <label className="block text-[13px] font-bold text-[#3A3A3C] mb-1.5 pl-1">
+            <label className="block text-[13px] font-bold text-[#334155] mb-1.5 pl-1">
               이메일
-            </label>{" "}
+            </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-[#F5F5F7] border border-gray-300 rounded-[12px] p-3.5 text-[15px] font-bold focus:bg-white focus:border-[#007AFF] outline-none transition-all focus:ring-4 focus:ring-[#007AFF]/10"
+              className="w-full bg-[#F4F7FB] border border-[#CBD5E1] rounded-[12px] p-3.5 text-[15px] font-bold text-[#0F172A] focus:bg-white focus:border-[#007AFF] outline-none transition-all focus:ring-4 focus:ring-[#007AFF]/12"
               placeholder="이메일 주소"
-            />{" "}
-          </div>{" "}
+            />
+          </div>
           <div>
-            {" "}
-            <label className="block text-[13px] font-bold text-[#3A3A3C] mb-1.5 pl-1">
+            <label className="block text-[13px] font-bold text-[#334155] mb-1.5 pl-1">
               비밀번호
-            </label>{" "}
+            </label>
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-[#F5F5F7] border border-gray-300 rounded-[12px] p-3.5 text-[15px] font-bold focus:bg-white focus:border-[#007AFF] outline-none transition-all focus:ring-4 focus:ring-[#007AFF]/10"
+              className="w-full bg-[#F4F7FB] border border-[#CBD5E1] rounded-[12px] p-3.5 text-[15px] font-bold text-[#0F172A] focus:bg-white focus:border-[#007AFF] outline-none transition-all focus:ring-4 focus:ring-[#007AFF]/12"
               placeholder="비밀번호"
-            />{" "}
-          </div>{" "}
+            />
+          </div>
           <button
             type="submit"
-            className="mt-2 w-full py-3.5 bg-[#007AFF] active:scale-95 hover:bg-[#0062CC] text-white rounded-[12px] text-[15px] font-bold shadow-md transition-all active:scale-95 flex justify-center items-center gap-2"
+            className="mt-2 w-full py-3.5 bg-gradient-to-r from-[#003E8A] to-[#007AFF] hover:from-[#00306D] hover:to-[#0062CC] text-white rounded-[12px] text-[15px] font-bold shadow-[0_8px_20px_rgba(0,94,184,0.28)] transition-all active:scale-95 flex justify-center items-center gap-2 cursor-pointer"
           >
-            {" "}
-            <span>로그인</span>{" "}
-          </button>{" "}
+            <span>로그인</span>
+          </button>
           <div className="mt-2 text-center">
-            {" "}
             <button
               type="button"
               onClick={() => setShowPasswordModal(true)}
-              className="text-[13px] text-[#48484A] font-bold hover:text-[#007AFF] transition-colors underline underline-offset-2"
+              className="text-[13px] text-[#475569] font-bold hover:text-[#007AFF] transition-colors underline underline-offset-2 cursor-pointer"
             >
-              {" "}
-              비밀번호를 변경하시려면 여기를 클릭하세요{" "}
-            </button>{" "}
-          </div>{" "}
-        </form>{" "}
-      </div>{" "}
+              비밀번호를 변경하시려면 여기를 클릭하세요
+            </button>
+          </div>
+        </form>
+      </div>
       {showPasswordModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[300] p-4 sm:p-6 animate-in fade-in duration-300">
           {" "}
