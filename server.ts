@@ -4,10 +4,11 @@ import { google } from "googleapis";
 import { marked } from "marked";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
-import { getFirestore, collection, getDocs, doc, getDoc } from "firebase/firestore";
+import { getFirestore, collection, getDocs, doc, getDoc, setDoc } from "firebase/firestore";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { initializeApp as initAdminApp, cert } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
@@ -15,10 +16,13 @@ import cron from "node-cron";
 import nodemailer from "nodemailer";
 import {
   AIReportDraft,
+  ReportFontStyle,
+  ReportPaperStyle,
   ReportTaskItem,
   ReportType,
   buildExecutiveReportHtml,
   buildExecutiveReportPlainText,
+  buildImageEmailHtml,
   cleanReportText,
   dedupeExecutiveSection,
   enforceReportConciseStyle,
@@ -28,6 +32,7 @@ import {
   normalizeSentenceDates,
   resolveTaskStatus,
 } from "./src/lib/reportTemplate";
+import { renderReportDraftToImageBuffer } from "./src/lib/serverReportImage";
 
 const firebaseConfig = { 
   apiKey: "AIzaSyDw_WQxhF_07Hjhmgb_rfGuOqAE7lDvw00", 
@@ -291,12 +296,113 @@ function isValidEmailAddress(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
 }
 
+interface EmailInlineImagePayload {
+  buffer: Buffer;
+  base64: string;
+  mimeType: string;
+  filename: string;
+  cid: string;
+  imageHtmlWithCid: string;
+  publicImageUrl?: string;
+  imageHtmlWithUrl?: string;
+}
+
+const REPORT_IMAGE_CACHE = new Map<
+  string,
+  { buffer: Buffer; mimeType: string; createdAt: number }
+>();
+const REPORT_IMAGE_CACHE_MAX = 40;
+const REPORT_IMAGE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days in memory
+
+function pruneReportImageCache() {
+  const now = Date.now();
+  for (const [k, v] of REPORT_IMAGE_CACHE.entries()) {
+    if (now - v.createdAt > REPORT_IMAGE_TTL_MS) {
+      REPORT_IMAGE_CACHE.delete(k);
+    }
+  }
+  while (REPORT_IMAGE_CACHE.size > REPORT_IMAGE_CACHE_MAX) {
+    const oldestKey = REPORT_IMAGE_CACHE.keys().next().value;
+    if (!oldestKey) break;
+    REPORT_IMAGE_CACHE.delete(oldestKey);
+  }
+}
+
+async function storeReportImage(
+  buffer: Buffer,
+  mimeType: string
+): Promise<string> {
+  const token = crypto.randomBytes(16).toString("hex");
+  pruneReportImageCache();
+  REPORT_IMAGE_CACHE.set(token, { buffer, mimeType, createdAt: Date.now() });
+
+  // Also persist compact images (< 720KB) to Firestore so public deployments survive restarts
+  if (buffer.length <= 720 * 1024) {
+    try {
+      await getFbAuth();
+      const ref = doc(db, "artifacts", APP_ID, "public", "data", "report_images", token);
+      await setDoc(ref, {
+        mimeType,
+        base64: buffer.toString("base64"),
+        createdAt: Date.now(),
+      });
+    } catch (err: any) {
+      console.warn("Report image Firestore backup skipped:", err?.message || err);
+    }
+  }
+
+  return token;
+}
+
+function resolvePublicImageOrigin(req?: express.Request): string | null {
+  const candidates = [
+    process.env.PUBLIC_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.APP_URL,
+    req
+      ? `${(req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim() || req.protocol || "https"}://${req.get("host") || ""}`
+      : "",
+  ]
+    .map((u) => String(u || "").trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:") continue;
+      const host = parsed.hostname.toLowerCase();
+      // Exclude local hosts and auth-gated AI Studio dev preview URLs (302 -> Google Login)
+      if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host.startsWith("ais-dev-")
+      ) {
+        continue;
+      }
+      return parsed.origin;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function wrapBase64Mime(b64: string): string {
+  return b64.replace(/.{1,76}/g, "$&\r\n").trimEnd();
+}
+
 async function sendEmail(
   emailAddress: string,
   subject: string,
   htmlContent: string,
-  plainTextContent?: string
-): Promise<{ success: boolean; method?: string; error?: string }> {
+  plainTextContent?: string,
+  inlineImage?: EmailInlineImagePayload
+): Promise<{
+  success: boolean;
+  method?: string;
+  deliveryMode?: "image_cid" | "image_url" | "html_fallback" | "html";
+  error?: string;
+}> {
   const cleanRecipient = String(emailAddress || "").trim();
   if (!isValidEmailAddress(cleanRecipient)) {
     return {
@@ -321,21 +427,42 @@ async function sendEmail(
     console.log(`Attempting to send via Nodemailer as ${smtpUser}...`);
     try {
       const transporter = nodemailer.createTransport({
-        service: 'gmail',
+        service: "gmail",
         auth: {
           user: smtpUser,
-          pass: smtpPass
-        }
+          pass: smtpPass,
+        },
       });
+      if (inlineImage) {
+        await transporter.sendMail({
+          from: `"HD현대삼호 동반성장부" <${smtpUser}>`,
+          to: cleanRecipient,
+          subject: subject,
+          text: textBody,
+          html: inlineImage.imageHtmlWithCid,
+          attachments: [
+            {
+              filename: inlineImage.filename,
+              content: inlineImage.buffer,
+              contentType: inlineImage.mimeType,
+              cid: inlineImage.cid,
+              contentDisposition: "inline",
+            },
+          ],
+        });
+        console.log("Successfully sent inline-image HTML report via Nodemailer.");
+        return { success: true, method: "nodemailer", deliveryMode: "image_cid" };
+      }
+
       await transporter.sendMail({
         from: `"HD현대삼호 동반성장부" <${smtpUser}>`,
         to: cleanRecipient,
         subject: subject,
         text: textBody,
-        html: htmlContent
+        html: htmlContent,
       });
       console.log("Successfully sent via Nodemailer.");
-      return { success: true, method: 'nodemailer' };
+      return { success: true, method: "nodemailer", deliveryMode: "html" };
     } catch (err: any) {
       console.error("Nodemailer failed:", err?.message || err);
     }
@@ -343,7 +470,12 @@ async function sendEmail(
 
   let gmailError: any = null;
 
-  if (process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN && !gmailApiBroken) {
+  if (
+    process.env.GMAIL_CLIENT_ID &&
+    process.env.GMAIL_CLIENT_SECRET &&
+    process.env.GMAIL_REFRESH_TOKEN &&
+    !gmailApiBroken
+  ) {
     try {
       console.log("Attempting to send via Gmail API...");
       const oAuth2Client = new google.auth.OAuth2(
@@ -352,11 +484,11 @@ async function sendEmail(
       );
       oAuth2Client.setCredentials({ refresh_token: process.env.GMAIL_REFRESH_TOKEN });
 
-      const gmail = google.gmail({ version: 'v1', auth: oAuth2Client });
+      const gmail = google.gmail({ version: "v1", auth: oAuth2Client });
 
       let senderEmail = process.env.SMTP_USER || "hshi.dongban1@gmail.com";
       try {
-        const profile = await gmail.users.getProfile({ userId: 'me' });
+        const profile = await gmail.users.getProfile({ userId: "me" });
         if (profile.data.emailAddress) {
           senderEmail = profile.data.emailAddress;
           console.log("Resolved authenticated sender email:", senderEmail);
@@ -365,36 +497,85 @@ async function sendEmail(
         console.warn("Failed to fetch Gmail profile. Using fallback SMTP_USER:", profileErr?.message || profileErr);
       }
 
-      const utf8FromName = `=?utf-8?B?${Buffer.from("HD현대삼호 동반성장부").toString('base64')}?=`;
-      const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
+      const utf8FromName = `=?utf-8?B?${Buffer.from("HD현대삼호 동반성장부").toString("base64")}?=`;
+      const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString("base64")}?=`;
 
-      const messageParts = [
-        `From: ${utf8FromName} <${senderEmail}>`,
-        `To: ${cleanRecipient}`,
-        `Subject: ${utf8Subject}`,
-        'Content-Type: text/html; charset="utf-8"',
-        'MIME-Version: 1.0',
-        '',
-        htmlContent
-      ];
+      let rawMime: string;
+      if (inlineImage) {
+        const relBoundary = `rel_${crypto.randomBytes(8).toString("hex")}`;
+        const altBoundary = `alt_${crypto.randomBytes(8).toString("hex")}`;
+        rawMime = [
+          `From: ${utf8FromName} <${senderEmail}>`,
+          `To: ${cleanRecipient}`,
+          `Subject: ${utf8Subject}`,
+          "MIME-Version: 1.0",
+          `Content-Type: multipart/related; boundary="${relBoundary}"`,
+          "",
+          `--${relBoundary}`,
+          `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+          "",
+          `--${altBoundary}`,
+          'Content-Type: text/plain; charset="utf-8"',
+          "Content-Transfer-Encoding: base64",
+          "",
+          wrapBase64Mime(Buffer.from(textBody, "utf8").toString("base64")),
+          "",
+          `--${altBoundary}`,
+          'Content-Type: text/html; charset="utf-8"',
+          "Content-Transfer-Encoding: base64",
+          "",
+          wrapBase64Mime(Buffer.from(inlineImage.imageHtmlWithCid, "utf8").toString("base64")),
+          "",
+          `--${altBoundary}--`,
+          "",
+          `--${relBoundary}`,
+          `Content-Type: ${inlineImage.mimeType}; name="${inlineImage.filename}"`,
+          "Content-Transfer-Encoding: base64",
+          `Content-ID: <${inlineImage.cid}>`,
+          `Content-Disposition: inline; filename="${inlineImage.filename}"`,
+          "",
+          wrapBase64Mime(inlineImage.base64),
+          "",
+          `--${relBoundary}--`,
+        ].join("\r\n");
+      } else {
+        rawMime = [
+          `From: ${utf8FromName} <${senderEmail}>`,
+          `To: ${cleanRecipient}`,
+          `Subject: ${utf8Subject}`,
+          'Content-Type: text/html; charset="utf-8"',
+          "MIME-Version: 1.0",
+          "",
+          htmlContent,
+        ].join("\r\n");
+      }
 
-      const encodedMessage = Buffer.from(messageParts.join('\r\n'))
-        .toString('base64')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=+$/, '');
+      const encodedMessage = Buffer.from(rawMime)
+        .toString("base64")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
 
       await gmail.users.messages.send({
-        userId: 'me',
+        userId: "me",
         requestBody: { raw: encodedMessage },
       });
       console.log("Successfully sent via Gmail API.");
-      return { success: true, method: 'gmail_api' };
+      return {
+        success: true,
+        method: "gmail_api",
+        deliveryMode: inlineImage ? "image_cid" : "html",
+      };
     } catch (error: any) {
       gmailError = error?.message || error;
-      console.error('Gmail API attempt failed, will fall back to Webhook:', error);
+      console.error("Gmail API attempt failed, will fall back to Webhook:", error);
       const errMsg = String(error);
-      if (errMsg.includes('invalid_grant') || errMsg.includes('invalid_client') || errMsg.includes('expired') || errMsg.includes('revoked')) {
+      if (
+        errMsg.includes("invalid_grant") ||
+        errMsg.includes("invalid_client") ||
+        errMsg.includes("expired") ||
+        errMsg.includes("revoked")
+      ) {
         console.warn("Gmail OAuth token is expired or revoked. Disabling primary Gmail API to prevent future timeouts.");
         gmailApiBroken = true;
       }
@@ -402,26 +583,38 @@ async function sendEmail(
   }
 
   // Fallback to Google Apps Script Webhook (verify actual JSON response body!)
+  const webhookHtml =
+    inlineImage?.imageHtmlWithUrl ? inlineImage.imageHtmlWithUrl : htmlContent;
+  const webhookDeliveryMode: "image_url" | "html_fallback" | "html" =
+    inlineImage?.imageHtmlWithUrl
+      ? "image_url"
+      : inlineImage
+        ? "html_fallback"
+        : "html";
+
   let lastWebhookError = "";
   for (let idx = 0; idx < EMAIL_WEBHOOK_URLS.length; idx++) {
     const webhookUrl = EMAIL_WEBHOOK_URLS[idx];
     try {
-      console.log(`Sending email via Webhook fallback #${idx + 1} to ${cleanRecipient}...`);
-      const data = {
+      console.log(`Sending email via Webhook fallback #${idx + 1} to ${cleanRecipient} (mode=${webhookDeliveryMode})...`);
+      const data: Record<string, any> = {
         to: cleanRecipient,
         subject: subject,
         body: textBody,
         text: textBody,
-        html: htmlContent,
-        htmlBody: htmlContent,
+        html: webhookHtml,
+        htmlBody: webhookHtml,
         message: textBody,
-        messageHtml: htmlContent
+        messageHtml: webhookHtml,
       };
+      if (inlineImage?.publicImageUrl) {
+        data.imageUrl = inlineImage.publicImageUrl;
+      }
       const response = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        redirect: 'follow',
-        body: JSON.stringify(data)
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        redirect: "follow",
+        body: JSON.stringify(data),
       });
 
       const responseText = await response.text().catch(() => "");
@@ -469,7 +662,11 @@ async function sendEmail(
       }
 
       console.log(`Successfully sent via Webhook fallback #${idx + 1} to ${cleanRecipient}.`);
-      return { success: true, method: `webhook_${idx + 1}` };
+      return {
+        success: true,
+        method: `webhook_${idx + 1}`,
+        deliveryMode: webhookDeliveryMode,
+      };
     } catch (webhookError: any) {
       console.error(`Webhook #${idx + 1} request threw:`, webhookError);
       lastWebhookError = webhookError?.message || String(webhookError);
@@ -483,7 +680,79 @@ async function sendEmail(
 }
 
 
-async function sendEmailToAll(subject: string, textBody: string, htmlBody: string) {
+async function buildServerInlineReportImage(
+  draft: AIReportDraft,
+  subject: string,
+  req?: express.Request,
+  options: {
+    paperStyle?: ReportPaperStyle;
+    fontStyle?: ReportFontStyle;
+  } = {}
+): Promise<EmailInlineImagePayload | undefined> {
+  const paperStyle: ReportPaperStyle = options.paperStyle || "paper";
+  const fontStyle: ReportFontStyle = options.fontStyle || "handwriting";
+  try {
+    const { buffer, mimeType } = await renderReportDraftToImageBuffer(draft, {
+      paperStyle,
+      fontStyle,
+    });
+    const base64 = buffer.toString("base64");
+    const cid = "hd-report-image";
+    const imageHtmlWithCid = buildImageEmailHtml({
+      imageSrc: `cid:${cid}`,
+      reportTitle: draft.reportTitle || subject,
+      periodLabel: draft.periodLabel || "",
+      includeCta: true,
+      paperStyle,
+    });
+
+    const ext = mimeType === "image/png" ? "png" : "jpg";
+    let publicImageUrl: string | undefined;
+    let imageHtmlWithUrl: string | undefined;
+    const publicOrigin = resolvePublicImageOrigin(req);
+    if (publicOrigin) {
+      const token = await storeReportImage(buffer, mimeType);
+      publicImageUrl = `${publicOrigin}/api/reports/image/${token}.${ext}`;
+      imageHtmlWithUrl = buildImageEmailHtml({
+        imageSrc: publicImageUrl,
+        reportTitle: draft.reportTitle || subject,
+        periodLabel: draft.periodLabel || "",
+        includeCta: true,
+        paperStyle,
+      });
+    }
+
+    console.log(
+      `[AI Report Image] Rendered ${draft.reportType} report ${ext.toUpperCase()} (${Math.round(
+        buffer.length / 1024
+      )}KB, publicUrl=${Boolean(publicImageUrl)})`
+    );
+
+    return {
+      buffer,
+      base64,
+      mimeType,
+      filename: `HD현대삼호_${draft.reportType === "weekly" ? "주간" : "일일"}업무보고서.${ext}`,
+      cid,
+      imageHtmlWithCid,
+      publicImageUrl,
+      imageHtmlWithUrl,
+    };
+  } catch (err: any) {
+    console.error(
+      "[AI Report Image] Server-side report image rendering failed, falling back to styled HTML:",
+      err?.message || err
+    );
+    return undefined;
+  }
+}
+
+async function sendEmailToAll(
+  subject: string,
+  textBody: string,
+  htmlBody: string,
+  inlineImage?: EmailInlineImagePayload
+) {
   const members = await getMembers();
   const emails: string[] = Array.from(
     new Set(
@@ -504,12 +773,14 @@ async function sendEmailToAll(subject: string, textBody: string, htmlBody: strin
   let successCount = 0;
   let failCount = 0;
   let lastError = "";
+  const deliveryModes = new Set<string>();
 
   for (const email of emails) {
-    const result = await sendEmail(email, subject, htmlBody, textBody);
+    const result = await sendEmail(email, subject, htmlBody, textBody, inlineImage);
     if (result.success) {
-      console.log("Successfully sent email to: " + email);
+      console.log(`Successfully sent email to: ${email} (mode=${result.deliveryMode || "html"})`);
       successCount++;
+      if (result.deliveryMode) deliveryModes.add(result.deliveryMode);
     } else {
       console.error("Failed to send email to: " + email, result.error);
       failCount++;
@@ -1016,41 +1287,63 @@ ${reportTypeRule}`;
   };
 }
 
-async function generateWeeklyReport() {
+async function generateWeeklyReport(req?: express.Request) {
   console.log("Generating Weekly Report...");
   try {
     const draft = await generateStructuredReportDraft({
       reportType: "weekly",
       authorName: "",
     });
-    const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
+    const htmlContent = buildExecutiveReportHtml(draft, {
+      includeCta: true,
+      forEmail: true,
+      paperStyle: "paper",
+      fontStyle: "handwriting",
+    });
     const subjectPeriod = formatPureDateString(draft.periodLabel).replace(/\s*\(당일\)$/, "");
+    const subject = `[동반성장부] 주간 업무 실적 및 차주 계획 보고 (${subjectPeriod})`;
+    const inlineImage = await buildServerInlineReportImage(draft, subject, req, {
+      paperStyle: "paper",
+      fontStyle: "handwriting",
+    });
     await sendEmailToAll(
-      `[동반성장부] 주간 업무 실적 및 차주 계획 보고 (${subjectPeriod})`,
+      subject,
       buildExecutiveReportPlainText(draft),
-      htmlContent
+      htmlContent,
+      inlineImage
     );
-    return { draft, html: htmlContent };
+    return { draft, html: htmlContent, hasReportImage: Boolean(inlineImage) };
   } catch (error) {
     console.error("Error in generateWeeklyReport:", error);
     throw error;
   }
 }
 
-async function generateDailyReport() {
+async function generateDailyReport(req?: express.Request) {
   console.log("Generating Daily Report...");
   try {
     const draft = await generateStructuredReportDraft({
       reportType: "daily",
       authorName: "",
     });
-    const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
+    const htmlContent = buildExecutiveReportHtml(draft, {
+      includeCta: true,
+      forEmail: true,
+      paperStyle: "paper",
+      fontStyle: "handwriting",
+    });
+    const subject = `[동반성장부] 일일 업무 보고 (${formatPureDateString(draft.referenceDate)})`;
+    const inlineImage = await buildServerInlineReportImage(draft, subject, req, {
+      paperStyle: "paper",
+      fontStyle: "handwriting",
+    });
     await sendEmailToAll(
-      `[동반성장부] 일일 업무 보고 (${formatPureDateString(draft.referenceDate)})`,
+      subject,
       buildExecutiveReportPlainText(draft),
-      htmlContent
+      htmlContent,
+      inlineImage
     );
-    return { draft, html: htmlContent };
+    return { draft, html: htmlContent, hasReportImage: Boolean(inlineImage) };
   } catch (error) {
     console.error("Error in generateDailyReport:", error);
     throw error;
@@ -1209,9 +1502,63 @@ async function startServer() {
     }
   });
 
+  app.get("/api/reports/image/:token", async (req, res) => {
+    try {
+      const rawToken = String(req.params.token || "").replace(/\.(?:jpg|jpeg|png)$/i, "");
+      if (!/^[a-f0-9]{32}$/.test(rawToken)) {
+        return res.status(400).send("Invalid image token");
+      }
+
+      const cached = REPORT_IMAGE_CACHE.get(rawToken);
+      if (cached) {
+        res.setHeader("Content-Type", cached.mimeType);
+        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+        return res.send(cached.buffer);
+      }
+
+      try {
+        await getFbAuth();
+        const ref = doc(db, "artifacts", APP_ID, "public", "data", "report_images", rawToken);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const data = snap.data();
+          if (typeof data?.base64 === "string" && data.base64) {
+            const buf = Buffer.from(data.base64, "base64");
+            const mime = typeof data.mimeType === "string" ? data.mimeType : "image/jpeg";
+            pruneReportImageCache();
+            REPORT_IMAGE_CACHE.set(rawToken, {
+              buffer: buf,
+              mimeType: mime,
+              createdAt: Date.now(),
+            });
+            res.setHeader("Content-Type", mime);
+            res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+            return res.send(buf);
+          }
+        }
+      } catch (err: any) {
+        console.warn("Report image Firestore lookup failed:", err?.message || err);
+      }
+
+      return res.status(404).send("Report image not found");
+    } catch (err) {
+      return res.status(500).send("Failed to load report image");
+    }
+  });
+
   app.post("/api/reports/send", async (req, res) => {
     try {
-      const { recipients, subject, html, plainText } = req.body || {};
+      const {
+        recipients,
+        subject,
+        html,
+        plainText,
+        reportImageDataUrl,
+        deliveryPreference,
+        reportTitle,
+        periodLabel,
+        paperStyle,
+      } = req.body || {};
       if (!subject || !html) {
         return res.status(400).json({ error: "제목과 보고서 내용이 필요합니다." });
       }
@@ -1262,15 +1609,73 @@ async function startServer() {
         });
       }
 
+      // Prepare inline captured report image when requested
+      let inlineImage: EmailInlineImagePayload | undefined;
+      if (
+        deliveryPreference !== "html" &&
+        typeof reportImageDataUrl === "string" &&
+        reportImageDataUrl.startsWith("data:image/")
+      ) {
+        const match = /^data:(image\/(?:jpeg|jpg|png));base64,([A-Za-z0-9+/=]+)$/.exec(
+          reportImageDataUrl.trim()
+        );
+        if (match) {
+          const mimeType = match[1] === "image/jpg" ? "image/jpeg" : match[1];
+          const base64 = match[2];
+          const buffer = Buffer.from(base64, "base64");
+          if (buffer.length > 0 && buffer.length <= 6 * 1024 * 1024) {
+            const ext = mimeType === "image/png" ? "png" : "jpg";
+            const cid = "hd-report-image";
+            const resolvedPaper: ReportPaperStyle =
+              paperStyle === "lined" || paperStyle === "plain" ? paperStyle : "paper";
+            const imageHtmlWithCid = buildImageEmailHtml({
+              imageSrc: `cid:${cid}`,
+              reportTitle: typeof reportTitle === "string" ? reportTitle : subject,
+              periodLabel: typeof periodLabel === "string" ? periodLabel : "",
+              includeCta: true,
+              paperStyle: resolvedPaper,
+            });
+
+            let publicImageUrl: string | undefined;
+            let imageHtmlWithUrl: string | undefined;
+            const publicOrigin = resolvePublicImageOrigin(req);
+            if (publicOrigin) {
+              const token = await storeReportImage(buffer, mimeType);
+              publicImageUrl = `${publicOrigin}/api/reports/image/${token}.${ext}`;
+              imageHtmlWithUrl = buildImageEmailHtml({
+                imageSrc: publicImageUrl,
+                reportTitle: typeof reportTitle === "string" ? reportTitle : subject,
+                periodLabel: typeof periodLabel === "string" ? periodLabel : "",
+                includeCta: true,
+                paperStyle: resolvedPaper,
+              });
+            }
+
+            inlineImage = {
+              buffer,
+              base64,
+              mimeType,
+              filename: `HD현대삼호_업무보고서.${ext}`,
+              cid,
+              imageHtmlWithCid,
+              publicImageUrl,
+              imageHtmlWithUrl,
+            };
+          }
+        }
+      }
+
       const sentTo: string[] = [];
       const failedTo: { email: string; error: string }[] = [];
       const methods = new Set<string>();
+      const deliveryModes = new Set<string>();
 
       for (const email of targetList) {
-        const result = await sendEmail(email, subject, html, plainText);
+        const result = await sendEmail(email, subject, html, plainText, inlineImage);
         if (result.success) {
           sentTo.push(email);
           if (result.method) methods.add(result.method);
+          if (result.deliveryMode) deliveryModes.add(result.deliveryMode);
         } else {
           failedTo.push({ email, error: result.error || "발송 실패" });
         }
@@ -1293,6 +1698,7 @@ async function startServer() {
         sentTo,
         failedTo,
         methods: Array.from(methods),
+        deliveryModes: Array.from(deliveryModes),
       });
     } catch (e: any) {
       console.error("Error in /api/reports/send:", e);
@@ -1302,8 +1708,12 @@ async function startServer() {
 
   app.post("/api/reports/weekly", async (req, res) => {
     try {
-      const result = await generateWeeklyReport();
-      res.json({ message: "Weekly report generated.", draft: result.draft });
+      const result = await generateWeeklyReport(req);
+      res.json({
+        message: "Weekly report generated.",
+        draft: result.draft,
+        hasReportImage: result.hasReportImage,
+      });
     } catch (e: any) {
       console.error(e);
       res.status(500).json({ error: e?.message || String(e) });
@@ -1312,8 +1722,12 @@ async function startServer() {
 
   app.post("/api/reports/daily", async (req, res) => {
     try {
-      const result = await generateDailyReport();
-      res.json({ message: "Daily report generated.", draft: result.draft });
+      const result = await generateDailyReport(req);
+      res.json({
+        message: "Daily report generated.",
+        draft: result.draft,
+        hasReportImage: result.hasReportImage,
+      });
     } catch (e: any) {
       console.error(e);
       res.status(500).json({ error: e?.message || String(e) });

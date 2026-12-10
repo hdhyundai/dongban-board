@@ -977,6 +977,7 @@ export function buildExecutiveReportHtml(
   options: {
     includeCta?: boolean;
     forPrint?: boolean;
+    forEmail?: boolean;
     paperStyle?: ReportPaperStyle;
     fontStyle?: ReportFontStyle;
     paperTextureUrl?: string;
@@ -985,6 +986,7 @@ export function buildExecutiveReportHtml(
   const {
     includeCta = false,
     forPrint = false,
+    forEmail = false,
     paperStyle = 'paper',
     fontStyle = 'handwriting',
     paperTextureUrl = '',
@@ -1533,7 +1535,92 @@ export function buildExecutiveReportHtml(
 </html>`;
   }
 
+  if (forEmail) {
+    return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(formattedReportTitle)}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nanum+Pen+Script&display=swap" />
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=Nanum+Pen+Script&display=swap');
+  </style>
+</head>
+<body style="margin: 0; padding: 18px 12px; background-color: ${isPaper ? '#EAE3D5' : '#EEF1F5'}; word-break: keep-all;">
+  ${bodyHtml}
+</body>
+</html>`;
+  }
+
   return bodyHtml;
+}
+
+/**
+ * Wraps a high-resolution captured report image (via CID inline attachment or public HTTPS URL)
+ * in a crisp, responsive HTML email layout so Gmail, Outlook, Apple Mail, and corporate mail
+ * display the exact web preview (cotton paper texture, Korean handwriting font, bold highlights).
+ */
+export function buildImageEmailHtml(options: {
+  imageSrc: string;
+  reportTitle: string;
+  periodLabel?: string;
+  includeCta?: boolean;
+  paperStyle?: ReportPaperStyle;
+}): string {
+  const {
+    imageSrc,
+    reportTitle,
+    periodLabel = '',
+    includeCta = true,
+    paperStyle = 'paper',
+  } = options;
+  const isPaper = paperStyle === 'paper' || paperStyle === 'lined';
+  const safeTitle = escapeHtml(stripEmphasisMarkers(cleanReportText(reportTitle)) || 'HD현대삼호 동반성장부 업무 보고서');
+  const safePeriod = escapeHtml(formatPureDateString(periodLabel));
+  const outerBg = isPaper ? '#E8E1D3' : '#EEF1F5';
+
+  const ctaBlock = includeCta
+    ? `
+      <tr>
+        <td style="padding: 18px 8px 6px 8px; text-align: center;">
+          <a href="https://dongban-board.onrender.com" style="display: inline-block; padding: 11px 24px; background-color: #008C45; color: #ffffff; text-decoration: none; font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-weight: 700; font-size: 13.5px; border-radius: 6px;">
+            동반성장부 통합 업무 워크스페이스 바로 가기
+          </a>
+        </td>
+      </tr>
+    `
+    : '';
+
+  return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
+</head>
+<body style="margin: 0; padding: 20px 10px; background-color: ${outerBg}; font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse; background-color: ${outerBg};">
+    <tr>
+      <td align="center" style="padding: 0;">
+        <table role="presentation" width="840" cellspacing="0" cellpadding="0" border="0" style="width: 100%; max-width: 840px; border-collapse: collapse; margin: 0 auto;">
+          <tr>
+            <td style="padding: 0; text-align: center;">
+              <img src="${imageSrc}" alt="${safeTitle}${safePeriod ? ` (${safePeriod})` : ''}" width="840" style="display: block; width: 100%; max-width: 840px; height: auto; margin: 0 auto; border: 1px solid ${isPaper ? '#D5CBB8' : '#CBD5E1'}; border-radius: 4px; background-color: ${isPaper ? '#FAF6EC' : '#ffffff'};" />
+            </td>
+          </tr>
+          ${ctaBlock}
+          <tr>
+            <td style="padding: 12px 8px 4px 8px; text-align: center; font-size: 11.5px; color: #64748B; line-height: 1.5;">
+              HD현대삼호 동반성장부 통합 업무 워크스페이스에서 발송된 공식 보고서입니다.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 function formatPlainTaskDetail(t: ReportTaskItem): string {

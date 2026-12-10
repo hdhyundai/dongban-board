@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   FileText,
@@ -21,7 +21,10 @@ import {
   ScrollText,
   PanelLeftClose,
   PanelLeftOpen,
+  Image as ImageIcon,
+  Download,
 } from "lucide-react";
+import { toBlob, toJpeg } from "html-to-image";
 import { format } from "date-fns";
 import { useAppStore } from "../../store/useAppStore";
 import { TEAMS } from "../../lib/constants";
@@ -111,11 +114,13 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const [paperStyle, setPaperStyle] = useState<ReportPaperStyle>("paper");
   const [fontStyle, setFontStyle] = useState<ReportFontStyle>("handwriting");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [copiedType, setCopiedType] = useState<"text" | "html" | null>(null);
+  const [copiedType, setCopiedType] = useState<"text" | "html" | "image" | null>(null);
+  const [isCapturingImage, setIsCapturingImage] = useState(false);
 
   // Email sending state
   const [showEmailPanel, setShowEmailPanel] = useState(false);
   const [recipientMode, setRecipientMode] = useState<"self" | "member" | "all">("self");
+  const [emailDeliveryMode, setEmailDeliveryMode] = useState<"image" | "html">("image");
   const [selectedEmail, setSelectedEmail] = useState<string>(currentUser?.email || "");
   const [emailSubject, setEmailSubject] = useState<string>("");
   const [isSendingEmail, setIsSendingEmail] = useState(false);
@@ -124,6 +129,30 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     title: string;
     detail: string;
   } | null>(null);
+
+  // Preload macro cotton paper texture as an inline data URL so SVG foreignObject capture always embeds it reliably
+  const paperTextureDataUrlRef = useRef<string>("");
+  useEffect(() => {
+    let cancelled = false;
+    fetch(WORKSPACE_ART.reportPaper)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (!cancelled && typeof reader.result === "string") {
+            paperTextureDataUrlRef.current = reader.result;
+          }
+        };
+        reader.readAsDataURL(blob);
+      })
+      .catch(() => {
+        // Fallback to direct asset URL if preload fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Filter tasks matching current report configuration (live from store)
   const relevantTasks = useMemo(() => {
@@ -300,6 +329,157 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     }
   };
 
+  const ensurePaperTextureDataUrl = async (): Promise<string> => {
+    if (paperTextureDataUrlRef.current) return paperTextureDataUrlRef.current;
+    try {
+      const res = await fetch(WORKSPACE_ART.reportPaper);
+      if (res.ok) {
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === "string" ? reader.result : WORKSPACE_ART.reportPaper);
+          reader.onerror = () => resolve(WORKSPACE_ART.reportPaper);
+          reader.readAsDataURL(blob);
+        });
+        paperTextureDataUrlRef.current = dataUrl;
+        return dataUrl;
+      }
+    } catch {
+      // ignore and fall back to asset path
+    }
+    return WORKSPACE_ART.reportPaper;
+  };
+
+  /**
+   * Renders the exact report preview (cotton paper texture, lined ruling, Korean handwriting font,
+   * bold key points, and shadows) onto a clean 960px stage and captures it as a crisp 2x image.
+   */
+  const captureReportImage = async (
+    formatType: "jpeg" | "pngBlob"
+  ): Promise<string | Blob> => {
+    if (!draft) {
+      throw new Error("생성된 보고서 초안이 없습니다.");
+    }
+    const textureUrl = isPaperSurface ? await ensurePaperTextureDataUrl() : "";
+    const captureHtml = buildExecutiveReportHtml(draft, {
+      includeCta: false,
+      paperStyle,
+      fontStyle,
+      paperTextureUrl: textureUrl,
+    });
+
+    const outerHost = document.createElement("div");
+    outerHost.style.position = "fixed";
+    outerHost.style.left = "-14000px";
+    outerHost.style.top = "0";
+    outerHost.style.width = "1008px";
+    outerHost.style.pointerEvents = "none";
+    outerHost.style.zIndex = "-9999";
+
+    const stage = document.createElement("div");
+    stage.className = readyFontClass;
+    stage.style.width = "1008px";
+    stage.style.padding = "24px 24px 28px 24px";
+    stage.style.boxSizing = "border-box";
+    stage.style.backgroundColor = isPaperSurface ? "#E6DFD1" : "#EEF1F5";
+    stage.innerHTML = captureHtml;
+
+    outerHost.appendChild(stage);
+    document.body.appendChild(outerHost);
+
+    try {
+      const fontsReady = (document as Document & { fonts?: FontFaceSet }).fonts?.ready;
+      if (fontsReady) {
+        await Promise.race([
+          fontsReady,
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]);
+      }
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+
+      const commonOptions = {
+        pixelRatio: 2,
+        cacheBust: false,
+        backgroundColor: isPaperSurface ? "#E6DFD1" : "#EEF1F5",
+        skipAutoScale: true,
+      };
+
+      if (formatType === "jpeg") {
+        return await toJpeg(stage, {
+          ...commonOptions,
+          quality: 0.9,
+        });
+      }
+      const blob = await toBlob(stage, commonOptions);
+      if (!blob) {
+        throw new Error("보고서 이미지를 생성하지 못했습니다.");
+      }
+      return blob;
+    } finally {
+      if (outerHost.parentNode) {
+        outerHost.parentNode.removeChild(outerHost);
+      }
+    }
+  };
+
+  const triggerPngDownload = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `HD현대삼호_${reportType === "weekly" ? "주간" : "일일"}업무보고_${referenceDate}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleCopyReportImage = async () => {
+    if (!draft || isCapturingImage) return;
+    setIsCapturingImage(true);
+    try {
+      const blob = (await captureReportImage("pngBlob")) as Blob;
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          setCopiedType("image");
+          addToast(
+            "웹 화면 그대로(종이·손글씨 포함) 이미지로 복사했습니다. 메일 본문에 Ctrl+V로 바로 붙여넣기 하세요.",
+            "success"
+          );
+          setTimeout(() => setCopiedType(null), 2200);
+          return;
+        } catch {
+          // Clipboard image write blocked (e.g. iframe policy) -> download PNG directly
+        }
+      }
+      triggerPngDownload(blob);
+      addToast("클립보드 제한으로 보고서 PNG 이미지를 바로 저장했습니다.", "success");
+    } catch (err: any) {
+      console.error("Report image copy failed:", err);
+      addToast(err?.message || "보고서 이미지 복사에 실패했습니다.", "error");
+    } finally {
+      setIsCapturingImage(false);
+    }
+  };
+
+  const handleDownloadReportImage = async () => {
+    if (!draft || isCapturingImage) return;
+    setIsCapturingImage(true);
+    try {
+      const blob = (await captureReportImage("pngBlob")) as Blob;
+      triggerPngDownload(blob);
+      addToast("보고서 이미지(PNG)를 저장했습니다.", "success");
+    } catch (err: any) {
+      console.error("Report image download failed:", err);
+      addToast(err?.message || "보고서 이미지 저장에 실패했습니다.", "error");
+    } finally {
+      setIsCapturingImage(false);
+    }
+  };
+
   const handleCopyPlainText = async () => {
     if (!draft) return;
     try {
@@ -309,33 +489,6 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
       setTimeout(() => setCopiedType(null), 2000);
     } catch {
       addToast("클립보드 복사에 실패했습니다.", "error");
-    }
-  };
-
-  const handleCopyRichHtml = async () => {
-    if (!draft) return;
-    try {
-      const html = buildExecutiveReportHtml(draft, {
-        includeCta: false,
-        paperStyle,
-        fontStyle,
-      });
-      const plain = buildExecutiveReportPlainText(draft);
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            "text/html": new Blob([html], { type: "text/html" }),
-            "text/plain": new Blob([plain], { type: "text/plain" }),
-          }),
-        ]);
-      } else {
-        await navigator.clipboard.writeText(html);
-      }
-      setCopiedType("html");
-      addToast("보고서 서식(HTML)이 복사되었습니다. 메일·문서에 바로 붙여넣기 하세요.", "success");
-      setTimeout(() => setCopiedType(null), 2000);
-    } catch {
-      addToast("서식 복사에 실패했습니다.", "error");
     }
   };
 
@@ -405,10 +558,21 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     try {
       const emailHtml = buildExecutiveReportHtml(draft, {
         includeCta: true,
+        forEmail: true,
         paperStyle,
         fontStyle,
       });
       const emailPlainText = buildExecutiveReportPlainText(draft);
+
+      let reportImageDataUrl: string | undefined;
+      if (emailDeliveryMode === "image") {
+        try {
+          reportImageDataUrl = (await captureReportImage("jpeg")) as string;
+        } catch (capErr) {
+          console.warn("Report image capture failed, falling back to styled HTML email:", capErr);
+        }
+      }
+
       const res = await fetch("/api/reports/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -417,6 +581,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
           subject: emailSubject.trim() || `[동반성장부] ${draft.reportTitle}`,
           html: emailHtml,
           plainText: emailPlainText,
+          reportImageDataUrl,
+          deliveryPreference: emailDeliveryMode,
+          reportTitle: draft.reportTitle,
+          periodLabel: draft.periodLabel,
+          paperStyle,
         }),
       });
       const data = await parseApiJson(res);
@@ -424,6 +593,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
         throw new Error(data.error || `이메일 발송에 실패했습니다. (HTTP ${res.status})`);
       }
       const sentList: string[] = Array.isArray(data.sentTo) ? data.sentTo : [];
+      const deliveryModes: string[] = Array.isArray(data.deliveryModes) ? data.deliveryModes : [];
+      const sentAsExactImage =
+        deliveryModes.includes("image_cid") || deliveryModes.includes("image_url");
+      const usedWebhookHtmlFallback = deliveryModes.includes("html_fallback");
+
       const recipientSummary =
         sentList.length === 1
           ? sentList[0]
@@ -432,12 +606,24 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
             : `${data.sentCount}건`;
 
       const hasCorporateDomain = sentList.some((addr) => addr.toLowerCase().endsWith("@hd.com"));
+      let detailMsg: string;
+      if (sentAsExactImage) {
+        detailMsg = hasCorporateDomain
+          ? "웹 화면 그대로(종이 질감·손글씨 포함) 고해상도 이미지 HTML 메일로 발송했습니다. 사내 메일(@hd.com)은 보안 필터로 1~3분 지연될 수 있습니다."
+          : "웹 화면 그대로(종이 질감·손글씨 포함) 고해상도 이미지 HTML 메일로 발송되었습니다.";
+      } else if (usedWebhookHtmlFallback) {
+        detailMsg =
+          "현재 미리보기 서버(웹훅 발송)에서는 메일 본문에 이미지를 직접 첨부할 수 없어 서식 HTML로 발송되었습니다. 종이·손글씨 이미지 그대로 자동 발송하려면 SMTP_PASS(Gmail 앱 비밀번호)를 설정하거나 배포 서버에서 발송해 주세요. 지금 바로 필요하면 상단 '이미지 복사' 버튼으로 메일에 바로 붙여넣기 하실 수 있습니다.";
+      } else {
+        detailMsg = hasCorporateDomain
+          ? "서식 HTML 메일로 발송했습니다. 사내 메일(@hd.com)은 외부 발신 보안 필터에 의해 1~3분 지연되거나 스팸함·외부메일함으로 분류될 수 있습니다."
+          : "서식 HTML 메일로 정상 발송되었습니다. 1~2분 내 미수신 시 스팸함을 확인해주세요.";
+      }
+
       setEmailNotice({
         type: "success",
         title: `이메일 발송 완료: ${recipientSummary}`,
-        detail: hasCorporateDomain
-          ? "사내 메일(@hd.com)은 외부 발신 보안 필터에 의해 1~3분 지연되거나 스팸함·외부메일함으로 분류될 수 있습니다. 수신이 지연되면 스팸함 또는 외부(Gmail 등) 주소로 테스트해 보세요."
-          : "정상적으로 발송 요청이 완료되었습니다. 1~2분 내 미수신 시 스팸함을 확인해주세요.",
+        detail: detailMsg,
       });
       addToast(
         `${recipientSummary} 로 보고서를 발송했습니다.${
@@ -832,6 +1018,32 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
 
                   <button
                     type="button"
+                    onClick={handleCopyReportImage}
+                    disabled={isCapturingImage}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="웹 화면 그대로(종이·손글씨 포함) 이미지로 복사"
+                  >
+                    {copiedType === "image" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <ImageIcon className="w-3.5 h-3.5" />
+                    )}
+                    이미지 복사
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadReportImage}
+                    disabled={isCapturingImage}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="고해상도 PNG 이미지로 저장"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    이미지 저장
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleCopyPlainText}
                     className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -841,19 +1053,6 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       <Copy className="w-3.5 h-3.5" />
                     )}
                     텍스트
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCopyRichHtml}
-                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {copiedType === "html" ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <FileText className="w-3.5 h-3.5" />
-                    )}
-                    서식 복사
                   </button>
 
                   <button
@@ -884,44 +1083,75 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
             {/* Inline Email Dispatch Bar */}
             {draft && showEmailPanel && (
               <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-col gap-2.5 shrink-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[12px] font-bold text-slate-700 mr-1">수신 대상:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecipientMode("self");
-                      setSelectedEmail(currentUser?.email || "");
-                    }}
-                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
-                      recipientMode === "self"
-                        ? "bg-white text-[#007AFF] border-[#007AFF]"
-                        : "bg-white text-slate-600 border-slate-300"
-                    }`}
-                  >
-                    내 메일로 받기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRecipientMode("member")}
-                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
-                      recipientMode === "member"
-                        ? "bg-white text-[#007AFF] border-[#007AFF]"
-                        : "bg-white text-slate-600 border-slate-300"
-                    }`}
-                  >
-                    부서원 지정
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRecipientMode("all")}
-                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
-                      recipientMode === "all"
-                        ? "bg-white text-[#007AFF] border-[#007AFF]"
-                        : "bg-white text-slate-600 border-slate-300"
-                    }`}
-                  >
-                    동반성장부 전체 발송 ({members.length}명)
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] font-bold text-slate-700 mr-1">수신 대상:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecipientMode("self");
+                        setSelectedEmail(currentUser?.email || "");
+                      }}
+                      className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
+                        recipientMode === "self"
+                          ? "bg-white text-[#007AFF] border-[#007AFF]"
+                          : "bg-white text-slate-600 border-slate-300"
+                      }`}
+                    >
+                      내 메일로 받기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRecipientMode("member")}
+                      className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
+                        recipientMode === "member"
+                          ? "bg-white text-[#007AFF] border-[#007AFF]"
+                          : "bg-white text-slate-600 border-slate-300"
+                      }`}
+                    >
+                      부서원 지정
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRecipientMode("all")}
+                      className={`px-2.5 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${
+                        recipientMode === "all"
+                          ? "bg-white text-[#007AFF] border-[#007AFF]"
+                          : "bg-white text-slate-600 border-slate-300"
+                      }`}
+                    >
+                      동반성장부 전체 발송 ({members.length}명)
+                    </button>
+                  </div>
+
+                  {/* Email Format Selector: Exact Web Image HTML vs Text Table HTML */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-bold text-slate-700">발송 형식:</span>
+                    <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/80 rounded-md">
+                      <button
+                        type="button"
+                        onClick={() => setEmailDeliveryMode("image")}
+                        className={`px-2.5 py-1 text-[11.5px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          emailDeliveryMode === "image"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        웹 화면 이미지 그대로
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEmailDeliveryMode("html")}
+                        className={`px-2.5 py-1 text-[11.5px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          emailDeliveryMode === "html"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        텍스트 표 HTML
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -962,13 +1192,19 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[12px] font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    {isSendingEmail ? "발송 중..." : "보고서 발송"}
+                    {isSendingEmail
+                      ? emailDeliveryMode === "image"
+                        ? "이미지 캡처·발송 중..."
+                        : "발송 중..."
+                      : "보고서 발송"}
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  {recipientMode === "all"
-                    ? `등록된 동반성장부 부서원 ${members.filter((m) => m.email).length}명 전원에게 개별 발송됩니다.`
-                    : `입력된 이메일 주소(${selectedEmail.trim() || "미입력"})로 발송됩니다. 다른 주소로 받으려면 직접 수정하세요.`}
+                  {emailDeliveryMode === "image"
+                    ? "현재 화면의 종이 질감·손글씨·굵은 강조가 그대로 담긴 고해상도 이미지를 HTML 메일 본문에 삽입해 발송합니다."
+                    : recipientMode === "all"
+                      ? `등록된 동반성장부 부서원 ${members.filter((m) => m.email).length}명 전원에게 개별 발송됩니다.`
+                      : `입력된 이메일 주소(${selectedEmail.trim() || "미입력"})로 발송됩니다. 다른 주소로 받으려면 직접 수정하세요.`}
                 </p>
               </div>
             )}
