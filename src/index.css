@@ -3,6 +3,8 @@
 @layer base {
   :root {
     --font-hd: "HD Hyundai", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-hand-pen: "Nanum Pen Script", "Gaegu", "Apple SD Gothic Neo", cursive;
+    --font-hand-neat: "Gaegu", "Nanum Pen Script", "Apple SD Gothic Neo", cursive;
   }
   html, body, button, input, select, textarea {
     font-family: var(--font-hd);
@@ -21,6 +23,12 @@
   }
   .font-hd {
     font-family: var(--font-hd);
+  }
+  .font-hand-pen {
+    font-family: var(--font-hand-pen);
+  }
+  .font-hand-neat {
+    font-family: var(--font-hand-neat);
   }
 }
 

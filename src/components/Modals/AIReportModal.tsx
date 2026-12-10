@@ -17,14 +17,19 @@ import {
   CheckCircle2,
   Circle,
   Calendar as CalendarIcon,
+  PenTool,
+  ScrollText,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAppStore } from "../../store/useAppStore";
 import { TEAMS } from "../../lib/constants";
+import { WORKSPACE_ART } from "../../lib/visualAssets";
 import { TaskStatus } from "../../types";
 import {
   AIReportDraft,
   ReportFollowUpItem,
+  ReportFontStyle,
+  ReportPaperStyle,
   ReportType,
   buildExecutiveReportHtml,
   buildExecutiveReportPlainText,
@@ -106,6 +111,8 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
+  const [paperStyle, setPaperStyle] = useState<ReportPaperStyle>("paper");
+  const [fontStyle, setFontStyle] = useState<ReportFontStyle>("handwriting");
   const [copiedType, setCopiedType] = useState<"text" | "html" | null>(null);
 
   // Email sending state
@@ -160,8 +167,70 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
 
   const previewHtml = useMemo(() => {
     if (!draft) return "";
-    return buildExecutiveReportHtml(draft, { includeCta: false });
-  }, [draft]);
+    return buildExecutiveReportHtml(draft, {
+      includeCta: false,
+      paperStyle,
+      fontStyle,
+      paperTextureUrl: WORKSPACE_ART.reportPaper,
+    });
+  }, [draft, paperStyle, fontStyle]);
+
+  const isPaperSurface = paperStyle === "paper" || paperStyle === "lined";
+  const isHandFont = fontStyle === "handwriting" || fontStyle === "neatHand";
+
+  const readyPaperInlineStyle = useMemo<React.CSSProperties>(() => {
+    if (!isPaperSurface) return {};
+    const layers: string[] = [];
+    const sizes: string[] = [];
+    const positions: string[] = [];
+    const repeats: string[] = [];
+
+    if (paperStyle === "lined") {
+      layers.push(
+        "linear-gradient(90deg, transparent 0px, transparent 48px, rgba(185, 92, 76, 0.20) 48px, rgba(185, 92, 76, 0.20) 49.5px, transparent 49.5px)"
+      );
+      sizes.push("100% 100%");
+      positions.push("0 0");
+      repeats.push("no-repeat");
+
+      layers.push(
+        "repeating-linear-gradient(180deg, transparent 0px, transparent 31px, rgba(138, 120, 96, 0.16) 31px, rgba(138, 120, 96, 0.16) 32px)"
+      );
+      sizes.push("100% 32px");
+      positions.push("0 24px");
+      repeats.push("repeat");
+    }
+
+    layers.push(
+      "linear-gradient(180deg, rgba(252, 249, 242, 0.48) 0%, rgba(248, 243, 232, 0.36) 55%, rgba(242, 235, 220, 0.54) 100%)"
+    );
+    sizes.push("100% 100%");
+    positions.push("0 0");
+    repeats.push("no-repeat");
+
+    layers.push(`url("${WORKSPACE_ART.reportPaper}")`);
+    sizes.push("142% 142%");
+    positions.push("center center");
+    repeats.push("no-repeat");
+
+    return {
+      backgroundColor: "#FAF6EC",
+      backgroundImage: layers.join(", "),
+      backgroundSize: sizes.join(", "),
+      backgroundPosition: positions.join(", "),
+      backgroundRepeat: repeats.join(", "),
+      borderColor: "#D8CEBC",
+      boxShadow:
+        "inset 0 0 42px rgba(132, 108, 76, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(45, 36, 24, 0.14), 0 9px 0 -4px #F1EADE, 0 9px 2px -3px rgba(45, 36, 24, 0.16), 0 18px 0 -8px #E7DEC9, 0 18px 3px -7px rgba(45, 36, 24, 0.14), 0 22px 44px -14px rgba(38, 29, 18, 0.26)",
+    };
+  }, [isPaperSurface, paperStyle]);
+
+  const readyFontClass =
+    fontStyle === "handwriting"
+      ? "font-hand-pen"
+      : fontStyle === "neatHand"
+        ? "font-hand-neat"
+        : "font-hd";
 
   const handleGenerateReport = async () => {
     setIsGenerating(true);
@@ -248,7 +317,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const handleCopyRichHtml = async () => {
     if (!draft) return;
     try {
-      const html = buildExecutiveReportHtml(draft, { includeCta: false });
+      const html = buildExecutiveReportHtml(draft, {
+        includeCta: false,
+        paperStyle,
+        fontStyle,
+      });
       const plain = buildExecutiveReportPlainText(draft);
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
         await navigator.clipboard.write([
@@ -270,7 +343,12 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
 
   const handlePrintPdf = () => {
     if (!draft) return;
-    const printHtml = buildExecutiveReportHtml(draft, { forPrint: true });
+    const printHtml = buildExecutiveReportHtml(draft, {
+      forPrint: true,
+      paperStyle,
+      fontStyle,
+      paperTextureUrl: WORKSPACE_ART.reportPaper,
+    });
     const iframe = document.createElement("iframe");
     iframe.style.position = "fixed";
     iframe.style.right = "0";
@@ -291,7 +369,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     doc.write(printHtml);
     doc.close();
 
-    setTimeout(() => {
+    const triggerPrint = () => {
       try {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
@@ -300,7 +378,17 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
           if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
         }, 1200);
       }
-    }, 250);
+    };
+
+    const fontsReady = (doc as Document & { fonts?: FontFaceSet }).fonts?.ready;
+    if (fontsReady) {
+      Promise.race([
+        fontsReady,
+        new Promise((resolve) => setTimeout(resolve, 900)),
+      ]).then(() => setTimeout(triggerPrint, 120));
+    } else {
+      setTimeout(triggerPrint, 350);
+    }
   };
 
   const handleSendEmailReport = async () => {
@@ -317,7 +405,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     setIsSendingEmail(true);
     setEmailNotice(null);
     try {
-      const emailHtml = buildExecutiveReportHtml(draft, { includeCta: true });
+      const emailHtml = buildExecutiveReportHtml(draft, {
+        includeCta: true,
+        paperStyle,
+        fontStyle,
+      });
       const emailPlainText = buildExecutiveReportPlainText(draft);
       const res = await fetch("/api/reports/send", {
         method: "POST",
@@ -610,57 +702,131 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
           </aside>
 
           {/* Right Document Preview / Editor Workspace */}
-          <section className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#EEF1F5]">
-            {/* Action Toolbar when draft exists */}
-            {draft && (
-              <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-                {/* Preview / Edit Toggle */}
-                <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("preview")}
-                    className={`px-3 py-1.5 text-[12px] font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      viewMode === "preview"
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    공식 양식 미리보기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("edit")}
-                    className={`px-3 py-1.5 text-[12px] font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      viewMode === "edit"
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    초안 직접 편집
-                  </button>
+          <section
+            className={`flex-1 flex flex-col min-w-0 min-h-0 transition-colors duration-200 ${
+              isPaperSurface ? "bg-[#DED7C9]" : "bg-[#EEF1F5]"
+            }`}
+            style={
+              isPaperSurface
+                ? {
+                    backgroundImage:
+                      "radial-gradient(circle at 50% 0%, rgba(255, 250, 240, 0.55) 0%, rgba(214, 205, 189, 0.35) 62%, rgba(190, 179, 160, 0.45) 100%)",
+                  }
+                : undefined
+            }
+          >
+            {/* Paper Texture & Handwriting Typography Control Bar (Always Available) */}
+            <div className="bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Paper Style Selector */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11.5px] font-semibold text-slate-500 flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <ScrollText className="w-3.5 h-3.5 text-amber-800" />
+                    용지
+                  </span>
+                  <div className="flex items-center gap-0.5 p-0.5 bg-stone-100 rounded-lg border border-stone-200">
+                    {(
+                      [
+                        { id: "paper", label: "리얼 종이" },
+                        { id: "lined", label: "줄노트" },
+                        { id: "plain", label: "일반 백지" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPaperStyle(opt.id)}
+                        className={`px-2.5 py-1 text-[11.5px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          paperStyle === opt.id
+                            ? "bg-white text-stone-900 shadow-xs"
+                            : "text-stone-600 hover:text-stone-900"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Export & Delivery Buttons */}
-                <div className="flex items-center gap-1.5 flex-wrap">
+                {/* Font Style Selector */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11.5px] font-semibold text-slate-500 flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <PenTool className="w-3.5 h-3.5 text-[#1B4965]" />
+                    글씨체
+                  </span>
+                  <div className="flex items-center gap-0.5 p-0.5 bg-stone-100 rounded-lg border border-stone-200">
+                    {(
+                      [
+                        { id: "handwriting", label: "펜 손글씨" },
+                        { id: "neatHand", label: "노트 손글씨" },
+                        { id: "formal", label: "공식 서체" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFontStyle(opt.id)}
+                        className={`px-2.5 py-1 text-[11.5px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          fontStyle === opt.id
+                            ? "bg-white text-stone-900 shadow-xs"
+                            : "text-stone-600 hover:text-stone-900"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Toolbar when draft exists */}
+              {draft && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Preview / Edit Toggle */}
+                  <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg border border-slate-200 mr-1">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("preview")}
+                      className={`px-2.5 py-1 text-[11.5px] font-semibold rounded-md flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        viewMode === "preview"
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      미리보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("edit")}
+                      className={`px-2.5 py-1 text-[11.5px] font-semibold rounded-md flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        viewMode === "edit"
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      직접 편집
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleCopyPlainText}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {copiedType === "text" ? (
                       <Check className="w-3.5 h-3.5 text-emerald-600" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    텍스트 복사
+                    텍스트
                   </button>
 
                   <button
                     type="button"
                     onClick={handleCopyRichHtml}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {copiedType === "html" ? (
                       <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -673,7 +839,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   <button
                     type="button"
                     onClick={handlePrintPdf}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     인쇄 / PDF
@@ -682,7 +848,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   <button
                     type="button"
                     onClick={() => setShowEmailPanel((prev) => !prev)}
-                    className={`px-3 py-1.5 text-[12px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
+                    className={`px-2.5 py-1.5 text-[11.5px] font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
                       showEmailPanel
                         ? "bg-[#007AFF] text-white border-[#007AFF]"
                         : "bg-slate-900 hover:bg-slate-800 text-white border-slate-900"
@@ -692,8 +858,8 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     이메일 발송
                   </button>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Inline Email Dispatch Bar */}
             {draft && showEmailPanel && (
@@ -854,63 +1020,153 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
 
               {/* Loading Skeleton */}
               {isGenerating && (
-                <div className="max-w-[880px] mx-auto bg-white border border-slate-200 rounded-lg p-8 space-y-6 animate-pulse">
-                  <div className="h-1.5 bg-slate-200 rounded w-full" />
+                <div
+                  className={`max-w-[880px] mx-auto border p-8 sm:p-10 space-y-6 animate-pulse ${
+                    isPaperSurface ? "rounded-xs" : "bg-white border-slate-200 rounded-lg"
+                  }`}
+                  style={readyPaperInlineStyle}
+                >
+                  <div className="h-1.5 bg-stone-300/60 rounded w-full" />
                   <div className="flex justify-between items-start gap-6">
                     <div className="space-y-2.5 flex-1">
-                      <div className="h-3 bg-slate-200 rounded w-40" />
-                      <div className="h-7 bg-slate-200 rounded w-3/4" />
-                      <div className="h-3.5 bg-slate-100 rounded w-1/2" />
+                      <div className="h-3 bg-stone-300/60 rounded w-40" />
+                      <div className="h-7 bg-stone-300/60 rounded w-3/4" />
+                      <div className="h-3.5 bg-stone-300/40 rounded w-1/2" />
                     </div>
-                    <div className="w-48 h-16 bg-slate-100 rounded border border-slate-200" />
+                    <div className="w-48 h-16 bg-stone-200/50 rounded border border-stone-300/60" />
                   </div>
                   <div className="grid grid-cols-4 gap-3">
-                    <div className="h-16 bg-slate-100 rounded" />
-                    <div className="h-16 bg-slate-100 rounded" />
-                    <div className="h-16 bg-slate-100 rounded" />
-                    <div className="h-16 bg-slate-100 rounded" />
+                    <div className="h-16 bg-stone-200/45 rounded" />
+                    <div className="h-16 bg-stone-200/45 rounded" />
+                    <div className="h-16 bg-stone-200/45 rounded" />
+                    <div className="h-16 bg-stone-200/45 rounded" />
                   </div>
                   <div className="space-y-2">
-                    <div className="h-4 bg-slate-200 rounded w-48" />
-                    <div className="h-24 bg-slate-100 rounded w-full" />
+                    <div className="h-4 bg-stone-300/60 rounded w-48" />
+                    <div className="h-24 bg-stone-200/45 rounded w-full" />
                   </div>
                   <div className="space-y-2">
-                    <div className="h-4 bg-slate-200 rounded w-44" />
-                    <div className="h-32 bg-slate-100 rounded w-full" />
+                    <div className="h-4 bg-stone-300/60 rounded w-44" />
+                    <div className="h-32 bg-stone-200/45 rounded w-full" />
                   </div>
                 </div>
               )}
 
-              {/* Initial Empty / Ready State */}
+              {/* Initial Empty / Ready State (Styled on Real Tactile Paper + Selected Font) */}
               {!isGenerating && !draft && (
-                <div className="max-w-[760px] mx-auto bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center my-4">
-                  <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#0A2540] flex items-center justify-center mx-auto mb-4">
+                <div
+                  className={`max-w-[780px] mx-auto border text-center my-4 transition-all duration-200 ${
+                    isPaperSurface
+                      ? `rounded-xs ${paperStyle === "lined" ? "pl-16 pr-8 py-10" : "p-9 sm:p-11"}`
+                      : "bg-white border-slate-200 rounded-xl p-8 sm:p-10"
+                  } ${readyFontClass}`}
+                  style={readyPaperInlineStyle}
+                >
+                  {isPaperSurface && (
+                    <div className="border-t-2 border-b border-[#16324F]/75 h-[5px] mb-7" />
+                  )}
+
+                  <div
+                    className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-4 ${
+                      isPaperSurface
+                        ? "bg-[#16324F]/10 text-[#16324F] border border-[#C8BCAE]"
+                        : "bg-slate-100 text-[#0A2540]"
+                    }`}
+                  >
                     <CalendarIcon className="w-6 h-6" />
                   </div>
-                  <h3 className="text-[18px] font-bold text-slate-900 mb-2">
+                  <h3
+                    className={`font-bold mb-2 ${
+                      isPaperSurface ? "text-[#16324F]" : "text-slate-900"
+                    } ${
+                      fontStyle === "handwriting"
+                        ? "text-[29px] leading-tight"
+                        : fontStyle === "neatHand"
+                          ? "text-[24px] leading-tight"
+                          : "text-[18px]"
+                    }`}
+                  >
                     공식 업무 보고서 초안 준비 완료
                   </h3>
-                  <p className="text-[13.5px] text-slate-600 max-w-md mx-auto leading-relaxed mb-6">
+                  <p
+                    className={`max-w-lg mx-auto leading-relaxed mb-7 ${
+                      isPaperSurface ? "text-[#3C352E]" : "text-slate-600"
+                    } ${
+                      fontStyle === "handwriting"
+                        ? "text-[19px]"
+                        : fontStyle === "neatHand"
+                          ? "text-[16.5px]"
+                          : "text-[13.5px]"
+                    }`}
+                  >
                     좌측에서 기준일과 일정 현황(진행완료 · 진행예정)을 확인한 뒤 버튼을 누르면,
                     결재란·성과 요약·진행완료/진행예정 표·후속 계획이 포함된 공식 보고서 초안을 AI가 작성합니다.
                   </p>
 
-                  <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-6 text-center">
-                    <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
-                      <div className="text-[11px] font-semibold text-slate-500">전체 대상</div>
-                      <div className="text-[20px] font-bold text-slate-900 tabular-nums mt-0.5">
+                  <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-7 text-center">
+                    <div
+                      className={`border rounded p-3 ${
+                        isPaperSurface
+                          ? "border-[#C2B6A3] bg-[#8A765C]/[0.06]"
+                          : "border-slate-200 bg-slate-50 rounded-lg"
+                      }`}
+                    >
+                      <div
+                        className={`font-semibold ${
+                          isPaperSurface ? "text-[#685E52]" : "text-slate-500"
+                        } ${isHandFont ? "text-[15px]" : "text-[11px]"}`}
+                      >
+                        전체 대상
+                      </div>
+                      <div
+                        className={`font-bold tabular-nums mt-0.5 ${
+                          isPaperSurface ? "text-[#16324F]" : "text-slate-900"
+                        } ${isHandFont ? "text-[26px]" : "text-[20px]"}`}
+                      >
                         {liveCounts.total}건
                       </div>
                     </div>
-                    <div className="border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
-                      <div className="text-[11px] font-semibold text-emerald-700">진행완료</div>
-                      <div className="text-[20px] font-bold text-emerald-700 tabular-nums mt-0.5">
+                    <div
+                      className={`border rounded p-3 ${
+                        isPaperSurface
+                          ? "border-[#166534]/35 bg-[#168A48]/[0.07]"
+                          : "border-emerald-200 bg-emerald-50/50 rounded-lg"
+                      }`}
+                    >
+                      <div
+                        className={`font-semibold text-emerald-800 ${
+                          isHandFont ? "text-[15px]" : "text-[11px]"
+                        }`}
+                      >
+                        진행완료
+                      </div>
+                      <div
+                        className={`font-bold text-emerald-700 tabular-nums mt-0.5 ${
+                          isHandFont ? "text-[26px]" : "text-[20px]"
+                        }`}
+                      >
                         {liveCounts.completed}건
                       </div>
                     </div>
-                    <div className="border border-blue-200 rounded-lg p-3 bg-blue-50/50">
-                      <div className="text-[11px] font-semibold text-blue-700">진행예정</div>
-                      <div className="text-[20px] font-bold text-blue-700 tabular-nums mt-0.5">
+                    <div
+                      className={`border rounded p-3 ${
+                        isPaperSurface
+                          ? "border-[#1E40AF]/35 bg-[#1D4ED8]/[0.065]"
+                          : "border-blue-200 bg-blue-50/50 rounded-lg"
+                      }`}
+                    >
+                      <div
+                        className={`font-semibold text-blue-800 ${
+                          isHandFont ? "text-[15px]" : "text-[11px]"
+                        }`}
+                      >
+                        진행예정
+                      </div>
+                      <div
+                        className={`font-bold text-blue-700 tabular-nums mt-0.5 ${
+                          isHandFont ? "text-[26px]" : "text-[20px]"
+                        }`}
+                      >
                         {liveCounts.planned}건
                       </div>
                     </div>
@@ -919,7 +1175,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   <button
                     type="button"
                     onClick={handleGenerateReport}
-                    className="px-6 py-2.5 bg-[#0A2540] hover:bg-[#13385e] text-white text-[14px] font-bold rounded-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
+                    className="font-hd px-6 py-2.5 bg-[#0A2540] hover:bg-[#13385e] text-white text-[14px] font-bold rounded-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" />
                     AI 보고서 초안 생성하기

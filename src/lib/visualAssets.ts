@@ -1,5 +1,6 @@
 import hdSamhoYard from "../assets/images/hd_samho_shipyard_yard_1796858154575.jpg";
 import maritimeCanvas from "../assets/images/calendar_maritime_canvas_1796805848255.jpg";
+import reportPaperTexture from "../assets/images/report_paper_texture_1796862397432.jpg";
 import craneTurnoverSplit from "../assets/images/game_crane_turnover_split_1796858156043.jpg";
 import weldingPipeSplit from "../assets/images/game_welding_pipe_split_1796858157604.jpg";
 import boltingDockwaterSplit from "../assets/images/game_bolting_dockwater_split_1796858157523.jpg";
@@ -10,6 +11,7 @@ import propellerLngSplit from "../assets/images/game_propeller_lng_ndt_179680584
 export const WORKSPACE_ART = {
   shipyardPanorama: hdSamhoYard,
   maritimeCanvas,
+  reportPaper: reportPaperTexture,
 };
 
 export type ArtworkSplit = "left" | "right" | "full";
