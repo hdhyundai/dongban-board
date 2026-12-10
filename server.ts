@@ -26,6 +26,7 @@ import {
   cleanReportText,
   dedupeExecutiveSection,
   enforceReportConciseStyle,
+  ensureDetailHyphens,
   formatPureDateString,
   getTaskTypeLabel,
   getTeamNameById,
@@ -835,7 +836,7 @@ const REPORT_AI_SCHEMA = {
           summary: {
             type: Type.STRING,
             description:
-              "보고서 표의 세부내용 칸에 들어갈 간결한 개조식/명사형·음슴체 업무 설명 (내용이 2개 이상이면 '- ' 줄바꿈 개조식 활용, 핵심 안건·목적·필수 조치 등 의사결정자 관점의 진짜 핵심 구절 1곳만 **완전한 구절**로 강조하고 단어 반쪽 자르기 금지, 제목 단순 반복 금지, '습니다/입니다' 절대 금지)",
+              "보고서 표의 세부내용 칸에 들어갈 간결한 개조식/명사형·음슴체 업무 설명 (모든 항목·줄 앞에 반드시 '- ' 하이픈을 붙이고, 기존에 '- ' 하위로 '·', '※', '○', '1.' 등 하위 기호가 있는 세부 항목은 원래 기호 그대로 유지할 것. 핵심 안건·목적·필수 조치 등 의사결정자 관점의 진짜 핵심 구절 1곳만 **완전한 구절**로 강조하고 단어 반쪽 자르기 금지, 제목 단순 반복 금지, '습니다/입니다' 절대 금지)",
           },
         },
         required: ["id", "summary"],
@@ -1099,7 +1100,7 @@ async function generateStructuredReportDraft(options: {
    - executiveSummary는 줄바꿈 없는 단 1문장의 전체 총평만 작성하고 개별 업무명을 나열하지 말 것.
    - followUps에는 2번·3번 표에 이미 적힌 일반 업무나 일정을 절대 재탕하지 말 것! customContext에 별도 기재된 강조사항이나, 메모(description)에 명확한 지연·리스크·타 부서 협조·임원 보고 필요 사항이 있을 때만 기재하고, 없으면 반드시 빈 배열([])로 반환할 것.
    - closingNote도 앞선 요약과 겹치지 않는 추가 당부가 있을 때만 1줄 작성하고, 없으면 빈 문자열("")로 반환할 것.
-5. taskSummaries 작성: 입력된 각 태스크의 원문 메모(description)를 정돈한 간결한 개조식/음슴체 설명을 제공할 것(2가지 이상이면 '- ' 줄바꿈 개조식 활용). 메모가 '-'이면 제목을 그대로 복붙하지 말고 일정·장소·성격을 반영해 1줄로 간결히 정리하되 없는 사실은 넣지 말 것.
+5. taskSummaries 작성: 입력된 각 태스크의 원문 메모(description)를 정돈한 간결한 개조식/음슴체 설명을 제공할 것. 한 줄이든 여러 줄이든 일반 문장 앞에는 반드시 '- ' 하이픈을 붙이고, 이미 하이픈('- ') 하위에 '·', '※', '○', '▷', '1.' 등 다른 하위 기호가 적혀 있는 경우에는 그 하위 기호를 그대로 유지할 것. 메모가 '-'이면 제목을 그대로 복붙하지 말고 일정·장소·성격을 반영해 '- '로 시작하는 1줄로 간결히 정리하되 없는 사실은 넣지 말 것.
 6. 날짜 및 서식 표기: 문장 내에 연월일 또는 월일(기간 포함)이 들어갈 경우 슬래시(/)와 단일 괄호로 통일해 표기할 것(예: (11/19), (2026/11/19), (11/23~24)). 이미 괄호 안에 날짜가 있으면 중복 괄호를 쓰지 말 것. 모든 항목의 시작과 끝에 불필요한 줄바꿈(빈 줄)을 절대 넣지 말 것.
 7. 핵심 포인트 굵게 강조(**완전한 핵심 구절** 엄선 원칙):
    - 부서장·임원이 보고서를 3초 만에 파악할 때 반드시 눈에 띄어야 할 실질적 핵심 포인트(핵심 결론, 핵심 안건·목적, 필수 조치사항, 주요 리스크·협조 요청)만 선별해 **...**로 감쌀 것.
@@ -1164,11 +1165,12 @@ ${reportTypeRule}`;
   const enrichTasks = (list: ReportTaskItem[]) =>
     list.map((t) => {
       const cleanedDesc = polishReportField(t.description);
+      const rawSummary = summaryMap.get(t.id) || cleanedDesc || "-";
       return {
         ...t,
         title: normalizeSentenceDates(cleanReportText(t.title)),
         description: cleanedDesc,
-        aiSummary: summaryMap.get(t.id) || cleanedDesc || "-",
+        aiSummary: rawSummary === "-" ? "-" : ensureDetailHyphens(rawSummary),
       };
     });
 

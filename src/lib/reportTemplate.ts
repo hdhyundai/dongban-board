@@ -488,9 +488,72 @@ function formatSentenceText(str: string | undefined | null): string {
   return enforceReportConciseStyle(normalizeSentenceDates(cleanReportText(str)));
 }
 
-const BULLET_LINE_RE = /^([-·•▪‣*])\s+(.*)$/;
+const HYPHEN_LINE_RE = /^[-–—]\s*(.*)$/;
+const SUB_BULLET_LINE_RE =
+  /^(?:([·•▪▫‣◦○◎□■◇◆△▲▽▼▷▶▸※+→⇒└↳✓✔])|(\*)(?=\s)|(>)(?=\s)|(\d+[.)])|(\(\d+\))|([①-⑮])|([가-하]\.))\s*(.*)$/;
 const EXPLICIT_BOLD_TEST_RE = /\*\*[^*\n]+?\*\*/;
 const EXPLICIT_BOLD_SPLIT_RE = /(\*\*[^*\n]+?\*\*)/g;
+
+export function parseListLine(line: string): {
+  kind: 'hyphen' | 'sub' | 'plain';
+  marker: string;
+  body: string;
+} {
+  const trimmed = line.trim();
+  const hyphenMatch = HYPHEN_LINE_RE.exec(trimmed);
+  if (hyphenMatch) {
+    return { kind: 'hyphen', marker: '-', body: hyphenMatch[1].trim() };
+  }
+  const subMatch = SUB_BULLET_LINE_RE.exec(trimmed);
+  if (subMatch) {
+    const marker =
+      subMatch[1] ||
+      subMatch[2] ||
+      subMatch[3] ||
+      subMatch[4] ||
+      subMatch[5] ||
+      subMatch[6] ||
+      subMatch[7] ||
+      '·';
+    const body = (subMatch[8] || '').trim();
+    return { kind: 'sub', marker, body };
+  }
+  return { kind: 'plain', marker: '', body: trimmed };
+}
+
+/**
+ * Ensures task detail lines in "주요 실적 및 추진 내용 / 주요 추진 내용 / 익일·차주 추진 내용"
+ * start with "- ":
+ * - Empty or literal "-" stays unchanged.
+ * - Lines already starting with a hyphen (-, –, —) normalize to "- <body>".
+ * - Lines starting with another sub-list symbol (·, •, ※, ○, □, ▷, →, └, +, * , 1., (1), ①, 가. etc.)
+ *   are preserved as-is (note: **bold** is NOT treated as a bullet).
+ * - Plain lines with no leading hyphen/symbol get "- " prepended on each line.
+ */
+export function ensureDetailHyphens(str: string | undefined | null): string {
+  const cleaned = cleanReportText(str);
+  if (!cleaned || cleaned === '-') return cleaned;
+
+  const lines = cleaned
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
+  if (lines.length === 0) return '';
+
+  return lines
+    .map((line) => {
+      const parsed = parseListLine(line);
+      if (parsed.kind === 'hyphen') {
+        return parsed.body ? `- ${parsed.body}` : '-';
+      }
+      if (parsed.kind === 'sub') {
+        return parsed.body ? `${parsed.marker} ${parsed.body}` : parsed.marker;
+      }
+      return `- ${parsed.body}`;
+    })
+    .join('\n');
+}
 
 // Only bold unmistakable structural lead-ins at the very start of a line when no explicit **...** markers exist
 const STRUCTURAL_LEADIN_RE =
@@ -551,19 +614,31 @@ function renderMultilineHtml(
   if (!cleaned) return '';
   const lines = cleaned.split('\n').filter((line) => line.trim() !== '');
   if (lines.length === 0) return '';
-  if (lines.length === 1 && !BULLET_LINE_RE.test(lines[0])) {
+  if (lines.length === 1 && lines[0].trim() === '-') {
+    return '-';
+  }
+  if (lines.length === 1 && parseListLine(lines[0]).kind === 'plain') {
     return renderRichInlineHtml(lines[0], vis);
   }
+  let hasSeenHyphen = false;
   return lines
     .map((line, idx) => {
       const marginTop = idx === 0 ? '0' : '3px';
-      const bulletMatch = BULLET_LINE_RE.exec(line);
-      if (bulletMatch) {
-        const marker = bulletMatch[1] === '*' ? '-' : bulletMatch[1];
-        const body = bulletMatch[2];
-        return `<div style="margin: ${marginTop} 0 0 0; padding-left: 12px; text-indent: -12px; line-height: 1.55;">${escapeHtml(marker)} ${renderRichInlineHtml(body, vis)}</div>`;
+      const trimmed = line.trim();
+      if (trimmed === '-') {
+        return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">-</div>`;
       }
-      return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">${renderRichInlineHtml(line, vis)}</div>`;
+      const parsed = parseListLine(trimmed);
+      if (parsed.kind === 'hyphen') {
+        hasSeenHyphen = true;
+        return `<div style="margin: ${marginTop} 0 0 0; padding-left: 12px; text-indent: -12px; line-height: 1.55;">- ${renderRichInlineHtml(parsed.body, vis)}</div>`;
+      }
+      if (parsed.kind === 'sub') {
+        const markerPad = Math.max(12, parsed.marker.length * 7 + 5);
+        const leftPad = hasSeenHyphen ? 12 + markerPad : markerPad;
+        return `<div style="margin: ${marginTop} 0 0 0; padding-left: ${leftPad}px; text-indent: -${markerPad}px; line-height: 1.55;">${escapeHtml(parsed.marker)} ${renderRichInlineHtml(parsed.body, vis)}</div>`;
+      }
+      return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">${renderRichInlineHtml(parsed.body, vis)}</div>`;
     })
     .join('');
 }
@@ -912,13 +987,18 @@ function renderTaskRows(
           : cleanedDesc
             ? cleanedDesc
             : '-';
-      const detailText = rawDetail === '-' ? '-' : formatSentenceText(rawDetail);
+      const detailText =
+        rawDetail === '-' ? '-' : ensureDetailHyphens(formatSentenceText(rawDetail));
       const titleText = formatSentenceText(task.title);
       const cleanLocation = formatPureDateString(task.location);
       const { datePart, timePart } = formatTaskScheduleParts(task);
       const owner = parseOwnerDisplay(task.assignee, task.teamName);
+      const dateColor = isPaper ? '#1B4D89' : '#1D4ED8';
+      const timeColor = isPaper ? '#0F766E' : '#0E7490';
+      const dateStroke = vis?.fontStyle === 'handwriting' ? ' -webkit-text-stroke: 0.32px currentColor;' : '';
+      const timeStroke = vis?.fontStyle === 'handwriting' ? ' -webkit-text-stroke: 0.28px currentColor;' : '';
       const locationStr = cleanLocation
-        ? `<div style="margin-top: 3px; font-size: ${sz(11, scale)}; color: ${inkMuted}; line-height: 1.32; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanLocation)}</div>`
+        ? `<div style="margin-top: 3px; font-size: ${sz(11, scale)}; font-weight: 400; color: ${inkMuted}; line-height: 1.32; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanLocation)}</div>`
         : '';
       const focusMark = task.isFocus
         ? `<span style="display: inline-block; margin-right: 5px; padding: 1px 6px; font-size: ${sz(10, Math.min(scale, 1.2))}; font-weight: 700; color: #9a3412; background-color: ${isPaper ? 'rgba(217, 119, 6, 0.12)' : '#fef3c7'}; border: 1px solid ${isPaper ? 'rgba(180, 83, 9, 0.45)' : '#fcd34d'}; border-radius: 3px; vertical-align: middle; white-space: nowrap;">핵심</span>`
@@ -962,7 +1042,7 @@ function renderTaskRows(
           <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid ${border}; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId, vis)}</td>
           <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, scale)}; ${titleEmphasisStyle} border: 1px solid ${border}; line-height: 1.45; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${renderedTitle}</td>
           <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; line-height: 1.52; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText, vis)}</td>
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${datePart ? `<div style="font-weight: ${vis?.isHandwriting ? 400 : 700}; color: ${inkPrimary};">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; color: ${inkMuted}; margin-top: 2px;">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
+          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${datePart ? `<div style="font-weight: 700; color: ${dateColor};${dateStroke}">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; font-weight: 700; color: ${timeColor}; margin-top: 2px;${timeStroke}">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
         </tr>
       `;
     })
@@ -1623,12 +1703,28 @@ export function buildImageEmailHtml(options: {
 </html>`;
 }
 
-function formatPlainTaskDetail(t: ReportTaskItem): string {
+function formatPlainTaskDetailLines(t: ReportTaskItem): string[] {
   const ai = cleanReportText(t.aiSummary);
   const desc = cleanReportText(t.description);
   const raw = ai && ai !== '-' ? ai : desc ? desc : '-';
-  if (raw === '-') return '-';
-  return stripEmphasisMarkers(formatSentenceText(raw)).replace(/\n+/g, ' / ');
+  if (raw === '-') return [];
+  const formatted = ensureDetailHyphens(stripEmphasisMarkers(formatSentenceText(raw)));
+  if (!formatted || formatted === '-') return [];
+  let hasSeenHyphen = false;
+  return formatted
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => {
+      const parsed = parseListLine(line.trim());
+      if (parsed.kind === 'hyphen') {
+        hasSeenHyphen = true;
+        return `    - ${parsed.body}`;
+      }
+      if (parsed.kind === 'sub') {
+        return `${hasSeenHyphen ? '      ' : '    '}${parsed.marker} ${parsed.body}`;
+      }
+      return `    - ${parsed.body}`;
+    });
 }
 
 export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
@@ -1696,7 +1792,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
   } else {
     for (const t of allPeriodTasks) {
       const statusLabel = t.status === 'completed' ? '진행완료' : '진행예정';
-      const detail = formatPlainTaskDetail(t);
+      const detailLines = formatPlainTaskDetailLines(t);
       const scheduleStr = formatTaskSchedule(t);
       const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr]
         .filter(Boolean)
@@ -1704,7 +1800,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
       lines.push(
         `  - [${statusLabel}][${cleanReportText(t.teamName)}] ${stripEmphasisMarkers(formatSentenceText(t.title))} (${metaParts})`
       );
-      if (detail !== '-') lines.push(`    · ${detail}`);
+      for (const dl of detailLines) lines.push(dl);
     }
   }
 
@@ -1720,13 +1816,13 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
       lines.push(`  - 등록된 ${isWeekly ? '차주' : '익일'} 주요 일정 없음`);
     } else {
       for (const t of draft.upcomingTasks) {
-        const detail = formatPlainTaskDetail(t);
+        const detailLines = formatPlainTaskDetailLines(t);
         const scheduleStr = formatTaskSchedule(t);
         const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr]
           .filter(Boolean)
           .join(', ');
         lines.push(`  - [${cleanReportText(t.teamName)}] ${stripEmphasisMarkers(formatSentenceText(t.title))} (${metaParts})`);
-        if (detail !== '-') lines.push(`    · ${detail}`);
+        for (const dl of detailLines) lines.push(dl);
       }
     }
   }

@@ -12,8 +12,10 @@ import {
   cleanReportText,
   dedupeExecutiveSection,
   enforceReportConciseStyle,
+  ensureDetailHyphens,
   formatPureDateString,
   normalizeSentenceDates,
+  parseListLine,
   stripEmphasisMarkers,
 } from "./reportTemplate";
 
@@ -243,7 +245,6 @@ function formatTaskScheduleParts(task: ReportTaskItem): {
 const EXPLICIT_BOLD_SPLIT_RE = /(\*\*[^*\n]+?\*\*)/g;
 const STRUCTURAL_LEADIN_RE =
   /^(\[(?:긴급|중요|필수|핵심|협조|지연|주의|결재|마감|보고)[^\]\n]{0,10}\]|(?:주요안건|핵심사항|핵심내용|협조요청|조치사항|대응방안|추진내용|추진목적|유의사항|특이사항|결론|비고|대상|목적):)(\s*.*)$/;
-const BULLET_LINE_RE = /^([-·•▪‣*])\s+(.*)$/;
 
 interface TypographyTheme {
   bodyFont: string;
@@ -393,13 +394,15 @@ function renderMultilineBlocks(
   typo: TypographyTheme
 ): VNode {
   const cleaned = cleanReportText(rawText);
-  if (!cleaned) {
-    return h("div", { display: "flex", fontSize, color }, "-");
+  if (!cleaned || cleaned === "-") {
+    return h("div", { display: "flex", fontFamily: typo.bodyFont, fontSize, color }, "-");
   }
   const lines = cleaned.split("\n").filter((l) => l.trim() !== "");
   if (lines.length === 0) {
-    return h("div", { display: "flex", fontSize, color }, "-");
+    return h("div", { display: "flex", fontFamily: typo.bodyFont, fontSize, color }, "-");
   }
+
+  let hasSeenHyphen = false;
 
   return h(
     "div",
@@ -410,9 +413,13 @@ function renderMultilineBlocks(
       gap: 3,
     },
     lines.map((line) => {
-      const m = BULLET_LINE_RE.exec(line);
-      if (m) {
-        const marker = m[1] === "*" ? "-" : m[1];
+      const trimmed = line.trim();
+      if (trimmed === "-") {
+        return h("div", { display: "flex", fontFamily: typo.bodyFont, fontSize, color }, "-");
+      }
+      const parsed = parseListLine(trimmed);
+      if (parsed.kind === "hyphen") {
+        hasSeenHyphen = true;
         return h(
           "div",
           {
@@ -434,17 +441,51 @@ function renderMultilineBlocks(
                 color: typo.themeAccent,
                 lineHeight: 1.48,
               },
-              marker
+              "-"
             ),
             h(
               "div",
               { display: "flex", flex: 1, minWidth: 0 },
-              renderRichTextLine(m[2], fontSize, color, typo, true)
+              renderRichTextLine(parsed.body, fontSize, color, typo, true)
             ),
           ]
         );
       }
-      return renderRichTextLine(line, fontSize, color, typo, true);
+      if (parsed.kind === "sub") {
+        const markerWidth = Math.max(16, parsed.marker.length * 10 + 6);
+        return h(
+          "div",
+          {
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "flex-start",
+            width: "100%",
+            paddingLeft: hasSeenHyphen ? 14 : 0,
+          },
+          [
+            h(
+              "div",
+              {
+                display: "flex",
+                width: markerWidth,
+                flexShrink: 0,
+                fontFamily: typo.bodyFont,
+                fontSize: fontSize - 1,
+                fontWeight: 400,
+                color: typo.inkMuted,
+                lineHeight: 1.48,
+              },
+              parsed.marker
+            ),
+            h(
+              "div",
+              { display: "flex", flex: 1, minWidth: 0 },
+              renderRichTextLine(parsed.body, fontSize, color, typo, true)
+            ),
+          ]
+        );
+      }
+      return renderRichTextLine(parsed.body, fontSize, color, typo, true);
     })
   );
 }
@@ -770,7 +811,9 @@ export async function renderReportDraftToImageBuffer(
                 ? cleanedAi
                 : cleanedDesc || "-";
             const detailText =
-              rawDetail === "-" ? "-" : formatSentence(rawDetail);
+              rawDetail === "-"
+                ? "-"
+                : ensureDetailHyphens(formatSentence(rawDetail));
             const titleText = formatSentence(task.title);
             const cleanLocation = formatPureDateString(task.location);
             const { datePart, timePart } = formatTaskScheduleParts(task);
@@ -919,6 +962,8 @@ export async function renderReportDraftToImageBuffer(
             );
 
             // Time / Location cell
+            const dateColor = typo.isPaper ? "#1B4D89" : "#1D4ED8";
+            const timeColor = typo.isPaper ? "#0F766E" : "#0E7490";
             const timeChildren: VNode[] = [];
             if (datePart) {
               timeChildren.push(
@@ -927,11 +972,11 @@ export async function renderReportDraftToImageBuffer(
                   {
                     display: "flex",
                     justifyContent: "center",
-                    fontFamily: typo.bodyFont,
-                    fontSize: bsz(20),
-                    fontWeight: 400,
-                    color: typo.inkPrimary,
-                    lineHeight: 1.3,
+                    fontFamily: typo.boldFont,
+                    fontSize: hsz(17.5),
+                    fontWeight: 700,
+                    color: dateColor,
+                    lineHeight: 1.32,
                   },
                   datePart
                 )
@@ -944,10 +989,11 @@ export async function renderReportDraftToImageBuffer(
                   {
                     display: "flex",
                     justifyContent: "center",
-                    fontFamily: typo.bodyFont,
-                    fontSize: bsz(19),
-                    color: typo.inkMuted,
-                    lineHeight: 1.3,
+                    fontFamily: typo.boldFont,
+                    fontSize: hsz(16),
+                    fontWeight: 700,
+                    color: timeColor,
+                    lineHeight: 1.32,
                     marginTop: 2,
                   },
                   timePart
@@ -964,8 +1010,9 @@ export async function renderReportDraftToImageBuffer(
                     textAlign: "center",
                     fontFamily: typo.bodyFont,
                     fontSize: bsz(19),
+                    fontWeight: 400,
                     color: typo.inkMuted,
-                    lineHeight: 1.3,
+                    lineHeight: 1.32,
                     marginTop: 3,
                   },
                   cleanLocation
