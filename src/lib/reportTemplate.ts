@@ -434,41 +434,41 @@ export function normalizeSentenceDates(str: string | undefined | null): string {
 }
 
 const POLITE_ENDING_RULES: Array<[RegExp, string]> = [
-  [/드리겠습니다(?=$|[.\s,;)!?])/g, '할 예정임'],
-  [/하겠습니다(?=$|[.\s,;)!?])/g, '할 예정임'],
-  [/요청드립니다(?=$|[.\s,;)!?])/g, '요청함'],
-  [/부탁드립니다(?=$|[.\s,;)!?])/g, '요청함'],
-  [/바랍니다(?=$|[.\s,;)!?])/g, '요망'],
-  [/예정입니다(?=$|[.\s,;)!?])/g, '예정임'],
-  [/계획입니다(?=$|[.\s,;)!?])/g, '계획임'],
-  [/필요합니다(?=$|[.\s,;)!?])/g, '필요함'],
-  [/가능합니다(?=$|[.\s,;)!?])/g, '가능함'],
-  [/중요합니다(?=$|[.\s,;)!?])/g, '중요함'],
-  [/아닙니다(?=$|[.\s,;)!?])/g, '아님'],
-  [/어렵습니다(?=$|[.\s,;)!?])/g, '어려움'],
-  [/쉽습니다(?=$|[.\s,;)!?])/g, '쉬움'],
-  [/아쉽습니다(?=$|[.\s,;)!?])/g, '아쉬움'],
-  [/다릅니다(?=$|[.\s,;)!?])/g, '다름'],
-  [/빠릅니다(?=$|[.\s,;)!?])/g, '빠름'],
-  [/보입니다(?=$|[.\s,;)!?])/g, '보임'],
-  [/쓰입니다(?=$|[.\s,;)!?])/g, '쓰임'],
-  [/놓입니다(?=$|[.\s,;)!?])/g, '놓임'],
-  [/하였습니다(?=$|[.\s,;)!?])/g, '함'],
-  [/했습니다(?=$|[.\s,;)!?])/g, '함'],
-  [/되었습니다(?=$|[.\s,;)!?])/g, '됨'],
-  [/됐습니다(?=$|[.\s,;)!?])/g, '됨'],
-  [/있습니다(?=$|[.\s,;)!?])/g, '있음'],
-  [/없습니다(?=$|[.\s,;)!?])/g, '없음'],
-  [/합니다(?=$|[.\s,;)!?])/g, '함'],
-  [/됩니다(?=$|[.\s,;)!?])/g, '됨'],
-  [/집니다(?=$|[.\s,;)!?])/g, '짐'],
-  [/납니다(?=$|[.\s,;)!?])/g, '남'],
-  [/옵니다(?=$|[.\s,;)!?])/g, '옴'],
-  [/갑니다(?=$|[.\s,;)!?])/g, '감'],
-  [/봅니다(?=$|[.\s,;)!?])/g, '봄'],
-  [/줍니다(?=$|[.\s,;)!?])/g, '줌'],
-  [/입니다(?=$|[.\s,;)!?])/g, '임'],
-  [/습니다(?=$|[.\s,;)!?])/g, '음'],
+  [/드리겠습니다(?=$|[.\s,;)!?*])/g, '할 예정임'],
+  [/하겠습니다(?=$|[.\s,;)!?*])/g, '할 예정임'],
+  [/요청드립니다(?=$|[.\s,;)!?*])/g, '요청함'],
+  [/부탁드립니다(?=$|[.\s,;)!?*])/g, '요청함'],
+  [/바랍니다(?=$|[.\s,;)!?*])/g, '요망'],
+  [/예정입니다(?=$|[.\s,;)!?*])/g, '예정임'],
+  [/계획입니다(?=$|[.\s,;)!?*])/g, '계획임'],
+  [/필요합니다(?=$|[.\s,;)!?*])/g, '필요함'],
+  [/가능합니다(?=$|[.\s,;)!?*])/g, '가능함'],
+  [/중요합니다(?=$|[.\s,;)!?*])/g, '중요함'],
+  [/아닙니다(?=$|[.\s,;)!?*])/g, '아님'],
+  [/어렵습니다(?=$|[.\s,;)!?*])/g, '어려움'],
+  [/쉽습니다(?=$|[.\s,;)!?*])/g, '쉬움'],
+  [/아쉽습니다(?=$|[.\s,;)!?*])/g, '아쉬움'],
+  [/다릅니다(?=$|[.\s,;)!?*])/g, '다름'],
+  [/빠릅니다(?=$|[.\s,;)!?*])/g, '빠름'],
+  [/보입니다(?=$|[.\s,;)!?*])/g, '보임'],
+  [/쓰입니다(?=$|[.\s,;)!?*])/g, '쓰임'],
+  [/놓입니다(?=$|[.\s,;)!?*])/g, '놓임'],
+  [/하였습니다(?=$|[.\s,;)!?*])/g, '함'],
+  [/했습니다(?=$|[.\s,;)!?*])/g, '함'],
+  [/되었습니다(?=$|[.\s,;)!?*])/g, '됨'],
+  [/됐습니다(?=$|[.\s,;)!?*])/g, '됨'],
+  [/있습니다(?=$|[.\s,;)!?*])/g, '있음'],
+  [/없습니다(?=$|[.\s,;)!?*])/g, '없음'],
+  [/합니다(?=$|[.\s,;)!?*])/g, '함'],
+  [/됩니다(?=$|[.\s,;)!?*])/g, '됨'],
+  [/집니다(?=$|[.\s,;)!?*])/g, '짐'],
+  [/납니다(?=$|[.\s,;)!?*])/g, '남'],
+  [/옵니다(?=$|[.\s,;)!?*])/g, '옴'],
+  [/갑니다(?=$|[.\s,;)!?*])/g, '감'],
+  [/봅니다(?=$|[.\s,;)!?*])/g, '봄'],
+  [/줍니다(?=$|[.\s,;)!?*])/g, '줌'],
+  [/입니다(?=$|[.\s,;)!?*])/g, '임'],
+  [/습니다(?=$|[.\s,;)!?*])/g, '음'],
 ];
 
 /**
@@ -489,14 +489,70 @@ function formatSentenceText(str: string | undefined | null): string {
 }
 
 const BULLET_LINE_RE = /^([-·•▪‣*])\s+(.*)$/;
+const EXPLICIT_BOLD_TEST_RE = /\*\*[^*\n]+?\*\*/;
+const EXPLICIT_BOLD_SPLIT_RE = /(\*\*[^*\n]+?\*\*)/g;
 
-function renderMultilineHtml(str: string | undefined | null): string {
+// Only bold unmistakable structural lead-ins at the very start of a line when no explicit **...** markers exist
+const STRUCTURAL_LEADIN_RE =
+  /^(\[(?:긴급|중요|필수|핵심|협조|지연|주의|결재|마감|보고)[^\]\n]{0,10}\]|(?:주요안건|핵심사항|핵심내용|협조요청|조치사항|대응방안|추진내용|추진목적|유의사항|특이사항|결론|비고|대상|목적):)(\s*.*)$/;
+
+export function stripEmphasisMarkers(str: string | undefined | null): string {
+  if (!str) return '';
+  return String(str).replace(/\*\*([^*\n]+?)\*\*/g, '$1');
+}
+
+function getKeyPointBoldStyle(vis?: ReportVisualContext): string {
+  const ink = vis?.inkPrimary ?? '#0f172a';
+  // Nanum Pen Script ships only regular 400 weight, so add a light stroke ONLY on highlighted key points
+  if (vis?.fontStyle === 'handwriting') {
+    return `font-weight: 700; color: ${ink}; -webkit-text-stroke: 0.3px currentColor;`;
+  }
+  return `font-weight: 700; color: ${ink};`;
+}
+
+function renderRichInlineHtml(
+  text: string | undefined | null,
+  vis?: ReportVisualContext,
+  allowStructuralLeadIn = true
+): string {
+  const raw = String(text ?? '');
+  if (!raw) return '';
+  const boldStyle = getKeyPointBoldStyle(vis);
+
+  // 1) Honor explicit **key point** spans chosen semantically by AI or edited by the user
+  if (EXPLICIT_BOLD_TEST_RE.test(raw)) {
+    return raw
+      .split(EXPLICIT_BOLD_SPLIT_RE)
+      .map((part) => {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+          return `<strong style="${boldStyle}">${escapeHtml(part.slice(2, -2))}</strong>`;
+        }
+        return escapeHtml(part);
+      })
+      .join('');
+  }
+
+  // 2) Otherwise only bold explicit structural lead-ins at line start (never randomly slice words mid-sentence)
+  if (allowStructuralLeadIn) {
+    const leadMatch = STRUCTURAL_LEADIN_RE.exec(raw);
+    if (leadMatch) {
+      return `<strong style="${boldStyle}">${escapeHtml(leadMatch[1])}</strong>${escapeHtml(leadMatch[2])}`;
+    }
+  }
+
+  return escapeHtml(raw);
+}
+
+function renderMultilineHtml(
+  str: string | undefined | null,
+  vis?: ReportVisualContext
+): string {
   const cleaned = cleanReportText(str);
   if (!cleaned) return '';
   const lines = cleaned.split('\n').filter((line) => line.trim() !== '');
   if (lines.length === 0) return '';
   if (lines.length === 1 && !BULLET_LINE_RE.test(lines[0])) {
-    return escapeHtml(lines[0]);
+    return renderRichInlineHtml(lines[0], vis);
   }
   return lines
     .map((line, idx) => {
@@ -505,9 +561,9 @@ function renderMultilineHtml(str: string | undefined | null): string {
       if (bulletMatch) {
         const marker = bulletMatch[1] === '*' ? '-' : bulletMatch[1];
         const body = bulletMatch[2];
-        return `<div style="margin: ${marginTop} 0 0 0; padding-left: 12px; text-indent: -12px; line-height: 1.55;">${escapeHtml(marker)} ${escapeHtml(body)}</div>`;
+        return `<div style="margin: ${marginTop} 0 0 0; padding-left: 12px; text-indent: -12px; line-height: 1.55;">${escapeHtml(marker)} ${renderRichInlineHtml(body, vis)}</div>`;
       }
-      return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">${escapeHtml(line)}</div>`;
+      return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">${renderRichInlineHtml(line, vis)}</div>`;
     })
     .join('');
 }
@@ -626,6 +682,7 @@ interface ReportVisualContext {
   isPaper: boolean;
   isLined: boolean;
   isHandwriting: boolean;
+  fontStyle: ReportFontStyle;
   fontScale: number;
   fontBase: string;
   fontBold: string;
@@ -642,7 +699,7 @@ interface ReportVisualContext {
 }
 
 function sz(basePx: number, scale: number): string {
-  const scaled = Math.round(basePx * scale * 2) / 2;
+  const scaled = Math.round((basePx * scale + 1) * 2) / 2;
   return `${scaled}px`;
 }
 
@@ -658,7 +715,7 @@ function renderOwnerCellHtml(
   const scale = vis?.fontScale ?? 1;
   const ink = vis?.inkPrimary ?? '#0f172a';
   const personWeight = vis?.isHandwriting ? 400 : 600;
-  const teamWeight = vis?.isHandwriting ? 700 : 700;
+  const teamWeight = 700;
 
   if (cleanTeam && cleanPerson && cleanPerson !== '-') {
     return `<div style="font-size: ${sz(11.5, scale)}; font-weight: ${teamWeight}; color: ${teamColor}; line-height: 1.3; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanTeam)}</div><div style="font-size: ${sz(12, scale)}; font-weight: ${personWeight}; color: ${ink}; line-height: 1.3; margin-top: 2px; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanPerson)}</div>`;
@@ -670,7 +727,7 @@ function renderOwnerCellHtml(
 }
 
 function extractComparisonTokens(text: string): string[] {
-  const cleaned = String(text || '')
+  const cleaned = stripEmphasisMarkers(text)
     .replace(/\([^)]*\)/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[-·•▪‣*.,:/~()]/g, ' ')
@@ -694,12 +751,12 @@ function extractComparisonTokens(text: string): string[] {
 }
 
 function isNearDuplicateLine(a: string, b: string): boolean {
-  const normA = a
+  const normA = stripEmphasisMarkers(a)
     .replace(/^[-·•▪‣*]\s+/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-  const normB = b
+  const normB = stripEmphasisMarkers(b)
     .replace(/^[-·•▪‣*]\s+/, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -892,13 +949,20 @@ function renderTaskRows(
           }</span></td>`
         : '';
 
+      const titleEmphasisStyle = task.isFocus
+        ? getKeyPointBoldStyle(vis)
+        : `font-weight: ${vis?.isHandwriting ? 400 : 700}; color: ${inkPrimary};`;
+      const renderedTitle = task.isFocus
+        ? escapeHtml(stripEmphasisMarkers(titleText))
+        : renderRichInlineHtml(titleText, vis, false);
+
       return `
         <tr style="background-color: ${bg};">
           ${statusBadgeCell}
           <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid ${border}; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId, vis)}</td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, scale)}; font-weight: 700; color: ${inkPrimary}; border: 1px solid ${border}; line-height: 1.48; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${escapeHtml(titleText)}</td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, scale)}; color: ${inkSecondary}; border: 1px solid ${border}; line-height: 1.58; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText)}</td>
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.38; word-break: keep-all;">${datePart ? `<div style="font-weight: 700; color: ${inkPrimary}; white-space: nowrap;">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; color: ${inkMuted}; margin-top: 2px; white-space: nowrap;">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
+          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, scale)}; ${titleEmphasisStyle} border: 1px solid ${border}; line-height: 1.45; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${renderedTitle}</td>
+          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; line-height: 1.52; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText, vis)}</td>
+          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${datePart ? `<div style="font-weight: ${vis?.isHandwriting ? 400 : 700}; color: ${inkPrimary};">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; color: ${inkMuted}; margin-top: 2px;">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
         </tr>
       `;
     })
@@ -906,7 +970,7 @@ function renderTaskRows(
 }
 
 const PAPER_GRAIN_SVG_URI =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23p)' opacity='0.045'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27220%27%20height%3D%27220%27%20viewBox%3D%270%200%20220%20220%27%3E%3Cfilter%20id%3D%27p%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.82%27%20numOctaves%3D%273%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20type%3D%27saturate%27%20values%3D%270%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27220%27%20height%3D%27220%27%20filter%3D%27url(%23p)%27%20opacity%3D%270.055%27%2F%3E%3C%2Fsvg%3E";
 
 export function buildExecutiveReportHtml(
   draft: AIReportDraft,
@@ -931,7 +995,7 @@ export function buildExecutiveReportHtml(
   const isHandwriting = fontStyle === 'handwriting' || fontStyle === 'neatHand';
 
   const fontScale =
-    fontStyle === 'handwriting' ? 1.34 : fontStyle === 'neatHand' ? 1.18 : 1.0;
+    fontStyle === 'handwriting' ? 1.68 : fontStyle === 'neatHand' ? 1.38 : 1.0;
 
   const fontBase =
     fontStyle === 'handwriting'
@@ -950,18 +1014,19 @@ export function buildExecutiveReportHtml(
     isPaper,
     isLined,
     isHandwriting,
+    fontStyle,
     fontScale,
     fontBase,
     fontBold,
-    inkPrimary: isPaper ? '#221E1A' : '#0f172a',
-    inkSecondary: isPaper ? '#3C352E' : '#334155',
-    inkMuted: isPaper ? '#685E52' : '#64748b',
-    borderColor: isPaper ? '#C2B6A3' : '#cbd5e1',
-    borderStrong: isPaper ? '#9B8E7B' : '#94a3b8',
+    inkPrimary: isPaper ? '#12100E' : '#0f172a',
+    inkSecondary: isPaper ? '#1E1A16' : '#334155',
+    inkMuted: isPaper ? '#3E372F' : '#64748b',
+    borderColor: isPaper ? '#BFB29E' : '#cbd5e1',
+    borderStrong: isPaper ? '#8E806D' : '#94a3b8',
     zebraBg: isPaper ? 'rgba(138, 118, 92, 0.055)' : '#f8fafc',
     rowBg: isPaper ? 'transparent' : '#ffffff',
-    metaBg: isPaper ? 'rgba(138, 118, 92, 0.10)' : '#f1f5f9',
-    cardBg: isPaper ? 'rgba(244, 236, 222, 0.52)' : '#f8fafc',
+    metaBg: isPaper ? 'rgba(138, 118, 92, 0.11)' : '#f1f5f9',
+    cardBg: isPaper ? 'rgba(244, 236, 222, 0.56)' : '#f8fafc',
     emptyBg: isPaper ? 'rgba(138, 118, 92, 0.045)' : '#f8fafc',
   };
 
@@ -1067,7 +1132,7 @@ export function buildExecutiveReportHtml(
     }
   }
 
-  const formattedReportTitle = formatSentenceText(draft.reportTitle);
+  const formattedReportTitle = stripEmphasisMarkers(formatSentenceText(draft.reportTitle));
   const formattedPeriodLabel = formatPureDateString(draft.periodLabel);
   const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
   const rawExecutiveSummary = formatSentenceText(draft.executiveSummary);
@@ -1096,7 +1161,7 @@ export function buildExecutiveReportHtml(
             (h, idx) =>
               `<div style="padding-left: 16px; text-indent: -16px;${
                 idx > 0 ? ' margin-top: 4px;' : ''
-              } word-break: keep-all;"><span style="color: ${themeAccent}; font-weight: 700;">▪</span>&nbsp;${escapeHtml(h)}</div>`
+              } word-break: keep-all;"><span style="color: ${themeAccent}; font-weight: 700;">▪</span>&nbsp;${renderRichInlineHtml(h, vis)}</div>`
           )
           .join('')}</div>`
       : '';
@@ -1134,7 +1199,7 @@ export function buildExecutiveReportHtml(
           <div style="${sectionTitleStyle}">
             ${upcomingSectionNum}. ${escapeHtml(sectionLabels.upcoming)}
           </div>
-          <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+          <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ${fontBase};">
             <thead>
               <tr style="background-color: ${upcomingHeaderBg}; color: ${tableHeaderText};">
                 <th style="width: 16%; padding: 9px 8px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${upcomingHeaderBg}; white-space: nowrap;">담당</th>
@@ -1157,7 +1222,7 @@ export function buildExecutiveReportHtml(
           <div style="${sectionTitleStyle}">
             ${followUpSectionNum}. ${escapeHtml(sectionLabels.followUp)}
           </div>
-          <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+          <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ${fontBase};">
             <thead>
               <tr style="background-color: ${subHeaderBg}; color: ${tableHeaderText};">
                 <th style="width: 10%; padding: 9px 6px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${subHeaderBg}; white-space: nowrap;">중요도</th>
@@ -1187,12 +1252,19 @@ export function buildExecutiveReportHtml(
                         ? '#fef3c7'
                         : '#f1f5f9';
                   const owner = parseOwnerDisplay(fu.owner, undefined, ownerToTeamMap);
+                  const isHighPriority = fu.priority === '높음';
+                  const itemStyle = isHighPriority
+                    ? getKeyPointBoldStyle(vis)
+                    : `font-weight: ${isHandwriting ? 400 : 700}; color: ${vis.inkPrimary};`;
+                  const renderedItem = isHighPriority
+                    ? escapeHtml(stripEmphasisMarkers(formatSentenceText(fu.item)))
+                    : renderMultilineHtml(formatSentenceText(fu.item), vis);
                   return `
                     <tr style="background-color: ${idx % 2 === 1 ? vis.zebraBg : vis.rowBg};">
                       <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; width: 10%; white-space: nowrap;"><span style="display: inline-block; padding: 2px 8px; font-size: ${sz(11, Math.min(fontScale, 1.2))}; font-weight: 700; color: ${pColor}; background-color: ${pBg}; border: ${isPaper ? `1px solid ${pColor}55` : 'none'}; border-radius: 3px; white-space: nowrap;">${escapeHtml(fu.priority)}</span></td>
                       <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; width: 16%; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, undefined, vis)}</td>
-                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, fontScale)}; font-weight: 700; color: ${vis.inkPrimary}; border: 1px solid ${vis.borderColor}; width: 27%; line-height: 1.48; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.item))}</td>
-                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, fontScale)}; color: ${vis.inkSecondary}; border: 1px solid ${vis.borderColor}; line-height: 1.58; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.action))}</td>
+                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, fontScale)}; ${itemStyle} border: 1px solid ${vis.borderColor}; width: 27%; line-height: 1.48; word-break: keep-all; overflow-wrap: break-word;">${renderedItem}</td>
+                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, fontScale)}; font-weight: 400; color: ${vis.inkSecondary}; border: 1px solid ${vis.borderColor}; line-height: 1.58; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.action), vis)}</td>
                     </tr>
                   `;
                 })
@@ -1246,15 +1318,16 @@ export function buildExecutiveReportHtml(
     bgPositions.push('0 0');
     bgRepeats.push('no-repeat');
 
-    // Fine cotton paper cellulose grain SVG overlay
-    bgLayers.push(`url("${PAPER_GRAIN_SVG_URI}")`);
+    // Fine cotton paper cellulose grain SVG overlay (no double quotes inside style attribute!)
+    bgLayers.push(`url(${PAPER_GRAIN_SVG_URI})`);
     bgSizes.push('220px 220px');
     bgPositions.push('0 0');
     bgRepeats.push('repeat');
 
     if (paperTextureUrl) {
       // Zoom into center 72% of macro paper photograph so outer table edge is completely cropped out
-      bgLayers.push(`url("${paperTextureUrl}")`);
+      const safeTextureUrl = paperTextureUrl.replace(/"/g, '%22').replace(/'/g, '%27');
+      bgLayers.push(`url('${safeTextureUrl}')`);
       bgSizes.push('142% 142%');
       bgPositions.push('center center');
       bgRepeats.push('no-repeat');
@@ -1269,43 +1342,43 @@ export function buildExecutiveReportHtml(
     ].join(' ');
   }
 
-  const paperPaddingLeft = isLined ? '66px' : forPrint ? '28px' : '42px';
-  const paperPaddingRight = forPrint ? '28px' : '42px';
-  const paperPaddingY = forPrint ? '26px' : '40px';
+  const paperPaddingLeft = isLined ? '54px' : forPrint ? '26px' : '34px';
+  const paperPaddingRight = forPrint ? '26px' : '34px';
+  const paperPaddingY = forPrint ? '24px' : '34px';
 
   const containerStyle = forPrint
-    ? `max-width: 100%; margin: 0; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} font-family: ${fontBase}; color: ${vis.inkPrimary}; word-break: keep-all; overflow-wrap: break-word;`
+    ? `width: 100%; max-width: 100%; margin: 0; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} font-family: ${fontBase}; font-weight: 400; color: ${vis.inkPrimary}; word-break: keep-all; overflow-wrap: break-word;`
     : isPaper
-      ? `max-width: 880px; margin: 6px auto 26px auto; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} border: 1px solid #D8CEBC; border-radius: 2px; font-family: ${fontBase}; color: ${vis.inkPrimary}; box-shadow: inset 0 0 46px rgba(132, 108, 76, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(45, 36, 24, 0.14), 0 9px 0 -4px #F1EADE, 0 9px 2px -3px rgba(45, 36, 24, 0.16), 0 18px 0 -8px #E7DEC9, 0 18px 3px -7px rgba(45, 36, 24, 0.14), 0 24px 48px -14px rgba(38, 29, 18, 0.28); word-break: keep-all; overflow-wrap: break-word;`
-      : `max-width: 880px; margin: 0 auto; padding: 34px 36px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
+      ? `width: 100%; max-width: 960px; margin: 4px auto 28px auto; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} border: 1px solid #D8CEBC; border-radius: 2px; font-family: ${fontBase}; font-weight: 400; color: ${vis.inkPrimary}; box-shadow: inset 0 0 46px rgba(132, 108, 76, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(45, 36, 24, 0.14), 0 9px 0 -4px #F1EADE, 0 9px 2px -3px rgba(45, 36, 24, 0.16), 0 18px 0 -8px #E7DEC9, 0 18px 3px -7px rgba(45, 36, 24, 0.14), 0 24px 48px -14px rgba(38, 29, 18, 0.28); word-break: keep-all; overflow-wrap: break-word;`
+      : `width: 100%; max-width: 960px; margin: 0 auto 20px auto; padding: 32px 34px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; font-weight: 400; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
 
-  const authorShort = String(draft.authorName || '').trim();
+  const authorShort = cleanReportText(draft.authorName);
   const signatureInkColor = isPaper ? '#1D3557' : '#334155';
 
   // Distinct header approval/badge block: Weekly has formal 3-tier approval box (담당/과장/부서장); Daily has streamlined 2-tier check box (작성/확인)
   const approvalBoxHtml = isWeekly
     ? `
-      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: ${sz(11, Math.min(fontScale, 1.25))}; text-align: center;">
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ${fontBase}; font-size: ${sz(11, Math.min(fontScale, 1.45))}; text-align: center;">
         <tr style="background-color: ${vis.metaBg}; color: ${vis.inkSecondary};">
           <th style="border: 1px solid ${vis.borderStrong}; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">담 당</th>
           <th style="border: 1px solid ${vis.borderStrong}; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">과 장</th>
           <th style="border: 1px solid ${vis.borderStrong}; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">부서장</th>
         </tr>
         <tr>
-          <td style="border: 1px solid ${vis.borderStrong}; height: 46px; padding: 4px; color: ${signatureInkColor}; font-size: ${sz(11.5, fontScale)}; font-weight: ${isHandwriting ? 400 : 600}; text-align: center; vertical-align: middle; word-break: keep-all;">${escapeHtml(authorShort)}</td>
+          <td style="border: 1px solid ${vis.borderStrong}; height: 46px; padding: 4px; color: ${signatureInkColor}; font-size: ${sz(11.5, fontScale)}; font-weight: ${isHandwriting ? 400 : 600}; text-align: center; vertical-align: middle; word-break: keep-all;">${authorShort ? escapeHtml(authorShort) : ''}</td>
           <td style="border: 1px solid ${vis.borderStrong}; height: 46px; text-align: center; vertical-align: middle;"></td>
           <td style="border: 1px solid ${vis.borderStrong}; height: 46px; text-align: center; vertical-align: middle;"></td>
         </tr>
       </table>
     `
     : `
-      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: ${sz(11, Math.min(fontScale, 1.25))}; text-align: center;">
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ${fontBase}; font-size: ${sz(11, Math.min(fontScale, 1.45))}; text-align: center;">
         <tr style="background-color: ${isPaper ? vis.metaBg : '#f0f9ff'}; color: ${isPaper ? vis.inkSecondary : '#0c4a6e'};">
           <th style="border: 1px solid ${vis.borderStrong}; padding: 5px 4px; width: 50%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">작 성</th>
           <th style="border: 1px solid ${vis.borderStrong}; padding: 5px 4px; width: 50%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">확 인</th>
         </tr>
         <tr>
-          <td style="border: 1px solid ${vis.borderStrong}; height: 42px; padding: 4px; color: ${signatureInkColor}; font-size: ${sz(11.5, fontScale)}; font-weight: ${isHandwriting ? 400 : 600}; text-align: center; vertical-align: middle; word-break: keep-all;">${escapeHtml(authorShort)}</td>
+          <td style="border: 1px solid ${vis.borderStrong}; height: 42px; padding: 4px; color: ${signatureInkColor}; font-size: ${sz(11.5, fontScale)}; font-weight: ${isHandwriting ? 400 : 600}; text-align: center; vertical-align: middle; word-break: keep-all;">${authorShort ? escapeHtml(authorShort) : ''}</td>
           <td style="border: 1px solid ${vis.borderStrong}; height: 42px; text-align: center; vertical-align: middle;"></td>
         </tr>
       </table>
@@ -1321,58 +1394,58 @@ export function buildExecutiveReportHtml(
       }
 
       <!-- Formal Header + Approval Box -->
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-family: ${fontBase};">
         <tr>
-          <td style="vertical-align: middle; text-align: left; padding-right: 18px; word-break: keep-all;">
-            <div style="font-family: ${fontBold}; font-size: ${sz(11, Math.min(fontScale, 1.25))}; font-weight: 700; color: ${themeSubAccent}; letter-spacing: 0.8px; margin-bottom: 4px;">
+          <td style="vertical-align: middle; text-align: left; padding-right: 16px; word-break: keep-all;">
+            <div style="font-family: ${fontBold}; font-size: ${sz(11.5, Math.min(fontScale, 1.45))}; font-weight: 700; color: ${themeSubAccent}; letter-spacing: 0.6px; margin-bottom: 4px;">
               HD HYUNDAI SAMHO · ${escapeHtml(draft.departmentName)} &nbsp;|&nbsp; ${isWeekly ? 'WEEKLY REPORT' : 'DAILY BRIEF'}
             </div>
-            <h1 style="font-family: ${fontBold}; font-size: ${sz(22, fontScale)}; font-weight: ${isHandwriting ? 700 : 800}; color: ${themeAccent}; margin: 0 0 7px 0; line-height: 1.28; letter-spacing: ${isHandwriting ? '0px' : '-0.4px'}; word-break: keep-all;">${escapeHtml(formattedReportTitle)}</h1>
-            <div style="font-size: ${sz(12.5, fontScale)}; color: ${vis.inkMuted}; line-height: 1.48; word-break: keep-all;">
-              <span style="display: inline-block; padding: 1px 7px; border-radius: 3px; background-color: ${isPaper ? 'rgba(22, 50, 79, 0.08)' : isWeekly ? '#e0f2fe' : '#f0f9ff'}; border: ${isPaper ? `1px solid ${themeAccent}40` : 'none'}; color: ${themeAccent}; font-weight: 700; font-size: ${sz(11.5, Math.min(fontScale, 1.22))}; margin-right: 6px;">${escapeHtml(reportBadge)}</span>
-              ${escapeHtml(periodMetaLabel)}: <strong style="color: ${vis.inkPrimary}; font-variant-numeric: tabular-nums;">${escapeHtml(formattedPeriodLabel)}</strong>
+            <h1 style="font-family: ${fontBold}; font-size: ${sz(22, Math.min(fontScale, 1.6))}; font-weight: ${isHandwriting ? 700 : 800}; color: ${themeAccent}; margin: 0 0 7px 0; line-height: 1.25; letter-spacing: ${isHandwriting ? '0px' : '-0.4px'}; word-break: keep-all;">${escapeHtml(formattedReportTitle)}</h1>
+            <div style="font-family: ${fontBase}; font-size: ${sz(12.5, fontScale)}; color: ${vis.inkMuted}; line-height: 1.45; word-break: keep-all;">
+              <span style="display: inline-block; padding: 1px 7px; border-radius: 3px; background-color: ${isPaper ? 'rgba(22, 50, 79, 0.08)' : isWeekly ? '#e0f2fe' : '#f0f9ff'}; border: ${isPaper ? `1px solid ${themeAccent}40` : 'none'}; color: ${themeAccent}; font-weight: 700; font-size: ${sz(11.5, Math.min(fontScale, 1.45))}; margin-right: 6px;">${escapeHtml(reportBadge)}</span>
+              ${escapeHtml(periodMetaLabel)}: <span style="color: ${vis.inkPrimary}; font-weight: ${isHandwriting ? 400 : 700}; font-variant-numeric: tabular-nums;">${escapeHtml(formattedPeriodLabel)}</span>
             </div>
           </td>
-          <td style="vertical-align: middle; width: ${isWeekly ? '234px' : '174px'};">
+          <td style="vertical-align: middle; width: ${isWeekly ? '252px' : '186px'};">
             ${approvalBoxHtml}
           </td>
         </tr>
       </table>
 
       <!-- Document Metadata Table -->
-      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 18px; font-size: ${sz(12, fontScale)};">
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 18px; font-family: ${fontBase}; font-size: ${sz(12, fontScale)};">
         <tr>
-          <td style="width: 14%; padding: 7px 10px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; white-space: nowrap;">문서번호</td>
-          <td style="width: 36%; padding: 7px 12px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
-          <td style="width: 14%; padding: 7px 10px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; white-space: nowrap;">작성일시</td>
-          <td style="width: 36%; padding: 7px 12px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(formattedGeneratedAt)}</td>
+          <td style="width: 16%; padding: 7px 8px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">문서번호</td>
+          <td style="width: 34%; padding: 7px 10px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
+          <td style="width: 16%; padding: 7px 8px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">작성일시</td>
+          <td style="width: 34%; padding: 7px 10px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(formattedGeneratedAt)}</td>
         </tr>
         <tr>
-          <td style="padding: 7px 10px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; white-space: nowrap;">보고범위</td>
-          <td style="padding: 7px 12px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">${escapeHtml(cleanReportText(draft.scopeLabel))}</td>
-          <td style="padding: 7px 10px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; white-space: nowrap;">작성자</td>
-          <td style="padding: 7px 12px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">${escapeHtml(cleanReportText(draft.departmentName))} ${escapeHtml(cleanReportText(draft.authorName))}</td>
+          <td style="padding: 7px 8px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">보고범위</td>
+          <td style="padding: 7px 10px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanReportText(draft.scopeLabel))}</td>
+          <td style="padding: 7px 8px; background-color: ${vis.metaBg}; font-weight: 700; color: ${vis.inkSecondary}; text-align: center; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all;">${authorShort ? '작성자' : '보고부서'}</td>
+          <td style="padding: 7px 10px; color: ${vis.inkPrimary}; text-align: left; vertical-align: middle; border: 1px solid ${vis.borderColor}; word-break: keep-all; overflow-wrap: break-word;">${authorShort ? `${escapeHtml(cleanReportText(draft.departmentName))} ${escapeHtml(authorShort)}` : escapeHtml(cleanReportText(draft.departmentName))}</td>
         </tr>
       </table>
 
       <!-- Executive KPI Strip -->
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: ${weeklyTeamBarHtml ? '14px' : '22px'}; table-layout: fixed;">
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: ${weeklyTeamBarHtml ? '14px' : '22px'}; table-layout: fixed; font-family: ${fontBase};">
         <tr>
-          <td style="padding: 10px 10px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(138, 118, 92, 0.06)' : '#f8fafc'}; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: ${sz(11, Math.min(fontScale, 1.25))}; font-weight: 700; color: ${vis.inkMuted}; margin-bottom: 2px;">${escapeHtml(kpiLabels.total)}</div>
-            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.3))}; font-weight: 800; color: ${themeAccent}; font-variant-numeric: tabular-nums;">${draft.metrics.total}건</div>
+          <td style="padding: 10px 8px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(138, 118, 92, 0.06)' : '#f8fafc'}; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: ${sz(11.5, Math.min(fontScale, 1.48))}; font-weight: 700; color: ${vis.inkMuted}; margin-bottom: 2px;">${escapeHtml(kpiLabels.total)}</div>
+            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.52))}; font-weight: 800; color: ${themeAccent}; font-variant-numeric: tabular-nums;">${draft.metrics.total}건</div>
           </td>
-          <td style="padding: 10px 10px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(22, 138, 72, 0.07)' : '#f0fdf4'}; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: ${sz(11, Math.min(fontScale, 1.25))}; font-weight: 700; color: #166534; margin-bottom: 2px;">${escapeHtml(kpiLabels.completed)}</div>
-            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.3))}; font-weight: 800; color: #15803d; font-variant-numeric: tabular-nums;">${draft.metrics.completed}건</div>
+          <td style="padding: 10px 8px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(22, 138, 72, 0.07)' : '#f0fdf4'}; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: ${sz(11.5, Math.min(fontScale, 1.48))}; font-weight: 700; color: #166534; margin-bottom: 2px;">${escapeHtml(kpiLabels.completed)}</div>
+            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.52))}; font-weight: 800; color: #15803d; font-variant-numeric: tabular-nums;">${draft.metrics.completed}건</div>
           </td>
-          <td style="padding: 10px 10px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(29, 78, 216, 0.065)' : '#eff6ff'}; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: ${sz(11, Math.min(fontScale, 1.25))}; font-weight: 700; color: #1e40af; margin-bottom: 2px;">${escapeHtml(kpiLabels.planned)}</div>
-            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.3))}; font-weight: 800; color: #1d4ed8; font-variant-numeric: tabular-nums;">${draft.metrics.inProgress}건</div>
+          <td style="padding: 10px 8px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(29, 78, 216, 0.065)' : '#eff6ff'}; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: ${sz(11.5, Math.min(fontScale, 1.48))}; font-weight: 700; color: #1e40af; margin-bottom: 2px;">${escapeHtml(kpiLabels.planned)}</div>
+            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.52))}; font-weight: 800; color: #1d4ed8; font-variant-numeric: tabular-nums;">${draft.metrics.inProgress}건</div>
           </td>
-          <td style="padding: 10px 10px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(180, 83, 9, 0.07)' : '#fffbeb'}; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: ${sz(11, Math.min(fontScale, 1.25))}; font-weight: 700; color: #92400e; margin-bottom: 2px;">${escapeHtml(kpiLabels.rate)}</div>
-            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.3))}; font-weight: 800; color: #b45309; font-variant-numeric: tabular-nums; white-space: nowrap;">${draft.metrics.completionRate}% <span style="font-size: ${sz(12, Math.min(fontScale, 1.25))}; font-weight: 600;">(핵심 ${draft.metrics.focus})</span></div>
+          <td style="padding: 10px 8px; border: 1px solid ${vis.borderColor}; background-color: ${isPaper ? 'rgba(180, 83, 9, 0.07)' : '#fffbeb'}; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: ${sz(11.5, Math.min(fontScale, 1.48))}; font-weight: 700; color: #92400e; margin-bottom: 2px;">${escapeHtml(kpiLabels.rate)}</div>
+            <div style="font-family: ${fontBold}; font-size: ${sz(19, Math.min(fontScale, 1.52))}; font-weight: 800; color: #b45309; font-variant-numeric: tabular-nums; line-height: 1.25;">${draft.metrics.completionRate}% <span style="display: inline-block; font-size: ${sz(12, Math.min(fontScale, 1.42))}; font-weight: 700;">(핵심 ${draft.metrics.focus})</span></div>
           </td>
         </tr>
       </table>
@@ -1385,7 +1458,7 @@ export function buildExecutiveReportHtml(
           ${escapeHtml(sectionLabels.summary)}
         </div>
         <div style="background-color: ${vis.cardBg}; border: 1px solid ${vis.borderColor}; border-radius: 3px; padding: 13px 16px; text-align: left;">
-          <div style="margin: 0; font-size: ${sz(13.5, fontScale)}; color: ${vis.inkPrimary}; line-height: 1.62; font-weight: ${isHandwriting ? 400 : 500}; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formattedExecutiveSummary)}</div>
+          <div style="margin: 0; font-size: ${sz(13.5, fontScale)}; color: ${vis.inkPrimary}; line-height: 1.58; font-weight: ${isHandwriting ? 400 : 500}; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formattedExecutiveSummary, vis)}</div>
           ${highlightsHtml}
         </div>
       </div>
@@ -1395,14 +1468,14 @@ export function buildExecutiveReportHtml(
         <div style="${sectionTitleStyle}">
           ${escapeHtml(sectionLabels.tasks)}
         </div>
-        <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+        <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ${fontBase};">
           <thead>
             <tr style="background-color: ${tableHeaderBg}; color: ${tableHeaderText};">
-              <th style="width: 11%; padding: 9px 6px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">구분</th>
+              <th style="width: 13%; padding: 9px 6px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">구분</th>
               <th style="width: 15%; padding: 9px 8px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">담당</th>
-              <th style="width: 24%; padding: 9px 10px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">업무명</th>
-              <th style="width: 34%; padding: 9px 10px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColDetail)}</th>
-              <th style="width: 16%; padding: 9px 8px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColTime)}</th>
+              <th style="width: 23%; padding: 9px 10px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">업무명</th>
+              <th style="width: 32%; padding: 9px 10px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColDetail)}</th>
+              <th style="width: 17%; padding: 9px 8px; font-size: ${sz(12, fontScale)}; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColTime)}</th>
             </tr>
           </thead>
           <tbody>
@@ -1419,7 +1492,7 @@ export function buildExecutiveReportHtml(
         formattedClosingNote
           ? `
         <div style="margin-top: 18px; padding: 12px 16px; background-color: ${vis.cardBg}; border: 1px solid ${vis.borderColor}; border-radius: 3px; font-size: ${sz(12.5, fontScale)}; color: ${vis.inkSecondary}; line-height: 1.62; text-align: left; word-break: keep-all; overflow-wrap: break-word;">
-          <strong style="color: ${themeAccent}; margin-right: 6px;">${escapeHtml(sectionLabels.closing)}</strong>${renderMultilineHtml(formattedClosingNote)}
+          <strong style="color: ${themeAccent}; margin-right: 6px;">${escapeHtml(sectionLabels.closing)}</strong>${renderMultilineHtml(formattedClosingNote, vis)}
         </div>
       `
           : ''
@@ -1428,7 +1501,7 @@ export function buildExecutiveReportHtml(
       ${ctaHtml}
 
       <!-- Official Footer -->
-      <table style="width: 100%; border-collapse: collapse; margin-top: 22px; border-top: 1px solid ${vis.borderColor};">
+      <table style="width: 100%; border-collapse: collapse; margin-top: 22px; border-top: 1px solid ${vis.borderColor}; font-family: ${fontBase};">
         <tr>
           <td style="padding-top: 10px; font-size: ${sz(11, Math.min(fontScale, 1.25))}; color: ${vis.inkMuted}; text-align: left; vertical-align: middle; word-break: keep-all;">HD현대삼호 동반성장부 통합 업무 워크스페이스 작성본</td>
           <td style="padding-top: 10px; font-size: ${sz(11, Math.min(fontScale, 1.25))}; color: ${vis.inkMuted}; text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
@@ -1468,7 +1541,7 @@ function formatPlainTaskDetail(t: ReportTaskItem): string {
   const desc = cleanReportText(t.description);
   const raw = ai && ai !== '-' ? ai : desc ? desc : '-';
   if (raw === '-') return '-';
-  return formatSentenceText(raw).replace(/\n+/g, ' / ');
+  return stripEmphasisMarkers(formatSentenceText(raw)).replace(/\n+/g, ' / ');
 }
 
 export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
@@ -1479,18 +1552,18 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
   ];
 
   const lines: string[] = [];
-  const formattedTitle = formatSentenceText(draft.reportTitle);
+  const formattedTitle = stripEmphasisMarkers(formatSentenceText(draft.reportTitle));
   const formattedPeriod = formatPureDateString(draft.periodLabel);
   const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
-  const rawExecSummary = formatSentenceText(draft.executiveSummary);
+  const rawExecSummary = stripEmphasisMarkers(formatSentenceText(draft.executiveSummary));
   const rawPlainHighlights = draft.keyHighlights
-    .map((item) => formatSentenceText(item).replace(/^[-·•▪‣*]\s+/, ''))
+    .map((item) => stripEmphasisMarkers(formatSentenceText(item)).replace(/^[-·•▪‣*]\s+/, ''))
     .filter(Boolean);
   const {
     executiveSummary: formattedExecSummary,
     keyHighlights: dedupedPlainHighlights,
   } = dedupeExecutiveSection(rawExecSummary, rawPlainHighlights);
-  const rawClosingNote = formatSentenceText(draft.closingNote);
+  const rawClosingNote = stripEmphasisMarkers(formatSentenceText(draft.closingNote));
   const formattedClosingNote =
     rawClosingNote && !isNearDuplicateLine(rawClosingNote, formattedExecSummary)
       ? rawClosingNote
@@ -1501,8 +1574,11 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
   lines.push(
     `문서번호: ${cleanReportText(draft.docNumber)} | ${isWeekly ? '대상기간' : '기준일자'}: ${formattedPeriod}`
   );
+  const plainAuthor = cleanReportText(draft.authorName);
   lines.push(
-    `보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${cleanReportText(draft.authorName)} | 작성일시: ${formattedGeneratedAt}`
+    plainAuthor
+      ? `보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${plainAuthor} | 작성일시: ${formattedGeneratedAt}`
+      : `보고범위: ${cleanReportText(draft.scopeLabel)} | 작성일시: ${formattedGeneratedAt}`
   );
   lines.push(`============================================================`);
   lines.push(
@@ -1539,7 +1615,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
         .filter(Boolean)
         .join(', ');
       lines.push(
-        `  - [${statusLabel}][${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`
+        `  - [${statusLabel}][${cleanReportText(t.teamName)}] ${stripEmphasisMarkers(formatSentenceText(t.title))} (${metaParts})`
       );
       if (detail !== '-') lines.push(`    · ${detail}`);
     }
@@ -1562,7 +1638,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
         const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr]
           .filter(Boolean)
           .join(', ');
-        lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
+        lines.push(`  - [${cleanReportText(t.teamName)}] ${stripEmphasisMarkers(formatSentenceText(t.title))} (${metaParts})`);
         if (detail !== '-') lines.push(`    · ${detail}`);
       }
     }
@@ -1575,7 +1651,7 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     );
     for (const fu of draft.followUps) {
       lines.push(
-        `  - [${fu.priority}] ${formatSentenceText(fu.item)} (${cleanReportText(fu.owner) || '-'}): ${formatSentenceText(fu.action)}`
+        `  - [${fu.priority}] ${stripEmphasisMarkers(formatSentenceText(fu.item))} (${cleanReportText(fu.owner) || '-'}): ${stripEmphasisMarkers(formatSentenceText(fu.action))}`
       );
     }
   }

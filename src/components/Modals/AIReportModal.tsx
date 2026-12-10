@@ -19,6 +19,8 @@ import {
   Calendar as CalendarIcon,
   PenTool,
   ScrollText,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAppStore } from "../../store/useAppStore";
@@ -95,11 +97,6 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const currentHHMM = format(new Date(), "HH:mm");
 
-  const currentMember = members.find((m) => m.email === currentUser?.email);
-  const defaultAuthor = currentMember
-    ? `${currentMember.name} ${currentMember.title}`
-    : currentUser?.displayName || currentUser?.email?.split("@")[0] || "담당자";
-
   const [reportType, setReportType] = useState<ReportType>("daily");
   const [referenceDate, setReferenceDate] = useState<string>(
     format(selectedDate || new Date(), "yyyy-MM-dd") || todayStr
@@ -113,6 +110,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
   const [paperStyle, setPaperStyle] = useState<ReportPaperStyle>("paper");
   const [fontStyle, setFontStyle] = useState<ReportFontStyle>("handwriting");
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [copiedType, setCopiedType] = useState<"text" | "html" | null>(null);
 
   // Email sending state
@@ -274,7 +272,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
           reportType,
           referenceDate,
           teamFilter,
-          authorName: defaultAuthor,
+          authorName: "",
           customContext: customContext.trim(),
           tasks: scopedTasks,
         }),
@@ -507,10 +505,10 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-[260] p-2 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[1360px] h-[92vh] max-h-[920px] overflow-hidden flex flex-col border border-slate-200">
+    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-[260] p-1.5 sm:p-3 animate-in fade-in duration-200">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[1460px] h-[95vh] max-h-[980px] overflow-hidden flex flex-col border border-slate-200">
         {/* Top Modal Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white shrink-0 gap-4">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 bg-white shrink-0 gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-[#0A2540] text-white flex items-center justify-center shrink-0">
               <FileText className="w-4.5 h-4.5" />
@@ -525,19 +523,40 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
-            aria-label="닫기"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+              className="px-2.5 py-1.5 text-[12px] font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title={isSidebarCollapsed ? "좌측 설정 패널 열기" : "보고서 전체 넓게 보기"}
+            >
+              {isSidebarCollapsed ? (
+                <>
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>설정 패널 열기</span>
+                </>
+              ) : (
+                <>
+                  <PanelLeftClose className="w-4 h-4" />
+                  <span>보고서 넓게 보기</span>
+                </>
+              )}
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
+              aria-label="닫기"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Main Split Layout */}
         <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
           {/* Left Configuration & Live Task Status Rail */}
-          <aside className="w-full lg:w-[340px] xl:w-[360px] border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 max-h-[42vh] lg:max-h-none overflow-y-auto custom-scrollbar">
+          {!isSidebarCollapsed && (
+          <aside className="w-full lg:w-[300px] xl:w-[320px] border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 max-h-[38vh] lg:max-h-none overflow-y-auto custom-scrollbar">
             <div className="p-4 space-y-4">
               {/* Report Type Segmented Control */}
               <div>
@@ -700,6 +719,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
               </div>
             </div>
           </aside>
+          )}
 
           {/* Right Document Preview / Editor Workspace */}
           <section
@@ -954,7 +974,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
             )}
 
             {/* Main Viewport Content */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar">
+            <div className="flex-1 overflow-auto p-3 sm:p-6 pb-14 custom-scrollbar">
               {/* Email Dispatch Result Banner */}
               {emailNotice && (
                 <div
@@ -1080,48 +1100,69 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       isPaperSurface ? "text-[#16324F]" : "text-slate-900"
                     } ${
                       fontStyle === "handwriting"
-                        ? "text-[29px] leading-tight"
+                        ? "text-[37px] leading-tight"
                         : fontStyle === "neatHand"
-                          ? "text-[24px] leading-tight"
-                          : "text-[18px]"
+                          ? "text-[29px] leading-tight"
+                          : "text-[19px]"
                     }`}
                   >
                     공식 업무 보고서 초안 준비 완료
                   </h3>
                   <p
-                    className={`max-w-lg mx-auto leading-relaxed mb-7 ${
-                      isPaperSurface ? "text-[#3C352E]" : "text-slate-600"
+                    className={`max-w-xl mx-auto leading-relaxed mb-7 font-normal ${
+                      isPaperSurface ? "text-[#1E1A16]" : "text-slate-600"
                     } ${
                       fontStyle === "handwriting"
-                        ? "text-[19px]"
+                        ? "text-[24px]"
                         : fontStyle === "neatHand"
-                          ? "text-[16.5px]"
-                          : "text-[13.5px]"
+                          ? "text-[20px]"
+                          : "text-[14.5px]"
                     }`}
                   >
-                    좌측에서 기준일과 일정 현황(진행완료 · 진행예정)을 확인한 뒤 버튼을 누르면,
-                    결재란·성과 요약·진행완료/진행예정 표·후속 계획이 포함된 공식 보고서 초안을 AI가 작성합니다.
+                    좌측에서{" "}
+                    <strong
+                      className="font-bold"
+                      style={
+                        fontStyle === "handwriting"
+                          ? { WebkitTextStroke: "0.3px currentColor" }
+                          : undefined
+                      }
+                    >
+                      기준일과 일정 현황(진행완료 · 진행예정)
+                    </strong>
+                    을 확인한 뒤 버튼을 누르면, 결재란·성과 요약·진행완료/진행예정 표·후속 계획이 포함된{" "}
+                    <strong
+                      className="font-bold"
+                      style={
+                        fontStyle === "handwriting"
+                          ? { WebkitTextStroke: "0.3px currentColor" }
+                          : undefined
+                      }
+                    >
+                      공식 보고서 초안
+                    </strong>
+                    을 AI가 작성합니다.
                   </p>
 
                   <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-7 text-center">
                     <div
                       className={`border rounded p-3 ${
                         isPaperSurface
-                          ? "border-[#C2B6A3] bg-[#8A765C]/[0.06]"
+                          ? "border-[#BFB29E] bg-[#8A765C]/[0.06]"
                           : "border-slate-200 bg-slate-50 rounded-lg"
                       }`}
                     >
                       <div
-                        className={`font-semibold ${
-                          isPaperSurface ? "text-[#685E52]" : "text-slate-500"
-                        } ${isHandFont ? "text-[15px]" : "text-[11px]"}`}
+                        className={`font-bold ${
+                          isPaperSurface ? "text-[#3E372F]" : "text-slate-500"
+                        } ${fontStyle === "handwriting" ? "text-[20px]" : fontStyle === "neatHand" ? "text-[17px]" : "text-[12px]"}`}
                       >
                         전체 대상
                       </div>
                       <div
                         className={`font-bold tabular-nums mt-0.5 ${
                           isPaperSurface ? "text-[#16324F]" : "text-slate-900"
-                        } ${isHandFont ? "text-[26px]" : "text-[20px]"}`}
+                        } ${fontStyle === "handwriting" ? "text-[33px]" : fontStyle === "neatHand" ? "text-[28px]" : "text-[21px]"}`}
                       >
                         {liveCounts.total}건
                       </div>
@@ -1134,15 +1175,15 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       }`}
                     >
                       <div
-                        className={`font-semibold text-emerald-800 ${
-                          isHandFont ? "text-[15px]" : "text-[11px]"
+                        className={`font-bold text-emerald-800 ${
+                          fontStyle === "handwriting" ? "text-[20px]" : fontStyle === "neatHand" ? "text-[17px]" : "text-[12px]"
                         }`}
                       >
                         진행완료
                       </div>
                       <div
                         className={`font-bold text-emerald-700 tabular-nums mt-0.5 ${
-                          isHandFont ? "text-[26px]" : "text-[20px]"
+                          fontStyle === "handwriting" ? "text-[33px]" : fontStyle === "neatHand" ? "text-[28px]" : "text-[21px]"
                         }`}
                       >
                         {liveCounts.completed}건
@@ -1156,15 +1197,15 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       }`}
                     >
                       <div
-                        className={`font-semibold text-blue-800 ${
-                          isHandFont ? "text-[15px]" : "text-[11px]"
+                        className={`font-bold text-blue-800 ${
+                          fontStyle === "handwriting" ? "text-[20px]" : fontStyle === "neatHand" ? "text-[17px]" : "text-[12px]"
                         }`}
                       >
                         진행예정
                       </div>
                       <div
                         className={`font-bold text-blue-700 tabular-nums mt-0.5 ${
-                          isHandFont ? "text-[26px]" : "text-[20px]"
+                          fontStyle === "handwriting" ? "text-[33px]" : fontStyle === "neatHand" ? "text-[28px]" : "text-[21px]"
                         }`}
                       >
                         {liveCounts.planned}건
@@ -1186,7 +1227,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
               {/* Rendered Official Report Preview */}
               {!isGenerating && draft && viewMode === "preview" && (
                 <div
-                  className="mx-auto"
+                  className={`mx-auto ${readyFontClass}`}
                   dangerouslySetInnerHTML={{ __html: previewHtml }}
                 />
               )}
@@ -1199,7 +1240,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                       보고서 초안 직접 편집
                     </h3>
                     <span className="text-[12px] text-slate-500">
-                      수정 내용은 미리보기·복사·PDF·이메일에 즉시 반영됩니다
+                      **강조할 내용**으로 감싸면 미리보기·PDF에서 굵게 표시됩니다
                     </span>
                   </div>
 
@@ -1218,13 +1259,14 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     </div>
                     <div>
                       <label className="block text-[12px] font-semibold text-slate-700 mb-1">
-                        작성자
+                        작성자 (선택)
                       </label>
                       <input
                         type="text"
                         value={draft.authorName}
                         onChange={(e) => updateDraftField("authorName", e.target.value)}
-                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[13.5px] text-slate-900"
+                        placeholder="미입력 시 표시 안 함"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[13.5px] text-slate-900 placeholder:text-slate-400"
                       />
                     </div>
                   </div>
