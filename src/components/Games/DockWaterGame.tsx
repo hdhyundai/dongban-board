@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -14,6 +15,11 @@ import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  getConcretePattern,
+  getSteelPattern,
+} from "../../lib/gameGraphics";
 
 interface DockWaterGameProps {
   onFinish: (score: number) => void;
@@ -370,101 +376,157 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
 
       ctx.clearRect(-10, -10, w + 20, h + 20);
 
-      // Drydock Pit
+      // Drydock Pit with Atmospheric Sky & Overhead Floodlight Glow
       const pitGrad = ctx.createLinearGradient(0, dockTop, 0, dockBottom);
-      pitGrad.addColorStop(0, "#0f172a");
-      pitGrad.addColorStop(1, "#1e293b");
+      pitGrad.addColorStop(0, "#071426");
+      pitGrad.addColorStop(0.55, "#0f233d");
+      pitGrad.addColorStop(1, "#162c47");
       ctx.fillStyle = pitGrad;
+      ctx.fillRect(dockLeft, dockTop, dockRight - dockLeft, dockDepth);
+
+      // Subtle overhead drydock gantry spotlight cone
+      const topBeam = ctx.createRadialGradient(w / 2, dockTop, 10, w / 2, dockTop + dockDepth * 0.45, (dockRight - dockLeft) * 0.72);
+      topBeam.addColorStop(0, "rgba(186, 230, 253, 0.14)");
+      topBeam.addColorStop(1, "rgba(186, 230, 253, 0)");
+      ctx.fillStyle = topBeam;
       ctx.fillRect(dockLeft, dockTop, dockRight - dockLeft, dockDepth);
 
       // Surge Direction Wall Highlight
       if (st.surgeSector === 0 || st.surgeSector === 1) {
-        const sx = st.surgeSector === 0 ? dockLeft : dockRight - 90;
+        const sx = st.surgeSector === 0 ? dockLeft : dockRight - 96;
         const sg = ctx.createLinearGradient(
           st.surgeSector === 0 ? dockLeft : dockRight,
           0,
-          st.surgeSector === 0 ? dockLeft + 90 : dockRight - 90,
+          st.surgeSector === 0 ? dockLeft + 96 : dockRight - 96,
           0
         );
-        sg.addColorStop(0, "rgba(244, 63, 94, 0.45)");
+        sg.addColorStop(0, "rgba(244, 63, 94, 0.52)");
         sg.addColorStop(1, "rgba(244, 63, 94, 0)");
         ctx.fillStyle = sg;
-        ctx.fillRect(sx, dockTop, 90, dockDepth);
+        ctx.fillRect(sx, dockTop, 96, dockDepth);
       }
 
-      // Concrete Quay Walls
-      ctx.fillStyle = "#334155";
+      // Textured Stepped Concrete Drydock Quay Walls
+      const concretePat = getConcretePattern(ctx, "dark");
+      ctx.fillStyle = concretePat || "#334155";
       ctx.fillRect(0, 0, dockLeft, h);
       ctx.fillRect(dockRight, 0, w - dockRight, h);
       ctx.fillRect(0, dockBottom, w, h - dockBottom);
 
+      // Stepped concrete altar ledges along inner pit walls
+      const steps = [0.28, 0.56, 0.82];
+      for (const ratio of steps) {
+        const sy = dockTop + dockDepth * ratio;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
+        ctx.fillRect(0, sy, dockLeft - 6, 4);
+        ctx.fillRect(dockRight + 6, sy, w - dockRight - 6, 4);
+        ctx.fillStyle = "rgba(226, 232, 240, 0.14)";
+        ctx.fillRect(0, sy - 1.5, dockLeft - 6, 1.5);
+        ctx.fillRect(dockRight + 6, sy - 1.5, w - dockRight - 6, 1.5);
+      }
+
+      // Depth gauge hazard strip on pit edge
       for (let y = dockTop; y < dockBottom; y += 20) {
-        ctx.fillStyle = Math.floor(y / 20) % 2 === 0 ? "#facc15" : "#0f172a";
+        ctx.fillStyle = Math.floor(y / 20) % 2 === 0 ? "#eab308" : "#0f172a";
         ctx.fillRect(dockLeft - 6, y, 6, 20);
         ctx.fillRect(dockRight, y, 6, 20);
       }
 
-      // Keel Blocks
-      const keelBlockY = dockBottom - 12;
-      for (let bx = dockLeft + 30; bx < dockRight - 30; bx += 28) {
-        ctx.fillStyle = "#475569";
-        ctx.fillRect(bx, keelBlockY + 4, 16, 8);
+      // Beveled Concrete & Oak Timber Keel Blocks
+      const keelBlockY = dockBottom - 13;
+      for (let bx = dockLeft + 28; bx < dockRight - 28; bx += 28) {
+        const kbGrad = ctx.createLinearGradient(bx, keelBlockY + 4, bx + 16, dockBottom);
+        kbGrad.addColorStop(0, "#64748b");
+        kbGrad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = kbGrad;
+        ctx.fillRect(bx, keelBlockY + 4, 16, 9);
         ctx.fillStyle = "#b45309";
-        ctx.fillRect(bx, keelBlockY, 16, 4);
+        ctx.fillRect(bx, keelBlockY, 16, 4.5);
+        ctx.fillStyle = "rgba(254, 240, 138, 0.3)";
+        ctx.fillRect(bx, keelBlockY, 16, 1.5);
       }
 
-      // Rising Seawater
+      // Rising Translucent Layered Seawater with Whitecap Meniscus Foam & Caustics
       const currentWaterY = dockBottom - (st.waterLevel / 100) * (dockDepth * 0.78);
       if (st.waterLevel > 0) {
         const waterGrad = ctx.createLinearGradient(0, currentWaterY, 0, dockBottom);
-        waterGrad.addColorStop(0, "rgba(56, 189, 248, 0.75)");
-        waterGrad.addColorStop(1, "rgba(12, 74, 110, 0.95)");
+        waterGrad.addColorStop(0, "rgba(56, 189, 248, 0.78)");
+        waterGrad.addColorStop(0.35, "rgba(14, 116, 144, 0.88)");
+        waterGrad.addColorStop(1, "rgba(7, 36, 61, 0.96)");
         ctx.fillStyle = waterGrad;
         ctx.beginPath();
         ctx.moveTo(dockLeft, currentWaterY);
-        const waveStep = (dockRight - dockLeft) / 20;
-        for (let i = 0; i <= 20; i++) {
+        const waveStep = (dockRight - dockLeft) / 24;
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i <= 24; i++) {
           const wx = dockLeft + i * waveStep;
-          const wy = currentWaterY + Math.sin(now * 0.005 + i * 0.8) * 2.8;
+          const wy =
+            currentWaterY +
+            Math.sin(now * 0.005 + i * 0.7) * 2.8 +
+            Math.cos(now * 0.008 - i * 0.4) * 1.2;
+          pts.push([wx, wy]);
           ctx.lineTo(wx, wy);
         }
         ctx.lineTo(dockRight, dockBottom);
         ctx.lineTo(dockLeft, dockBottom);
         ctx.closePath();
         ctx.fill();
+
+        // Crisp foaming white surface meniscus
+        ctx.strokeStyle = "rgba(224, 242, 254, 0.85)";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        pts.forEach(([wx, wy], idx) => {
+          if (idx === 0) ctx.moveTo(wx, wy);
+          else ctx.lineTo(wx, wy);
+        });
+        ctx.stroke();
+
+        // Subtle underwater caustic shimmer ribbons
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.16)";
+        ctx.lineWidth = 1.4;
+        for (let wy = currentWaterY + 18; wy < dockBottom - 10; wy += 22) {
+          ctx.beginPath();
+          for (let wx = dockLeft + 12; wx < dockRight - 12; wx += 32) {
+            const dy = Math.sin(wx * 0.03 + now * 0.004 + wy * 0.05) * 3;
+            if (wx === dockLeft + 12) ctx.moveTo(wx, wy + dy);
+            else ctx.lineTo(wx, wy + dy);
+          }
+          ctx.stroke();
+        }
       }
 
-      // Active Sluice Water Jets
+      // Active Sluice Water Jets (with glowing foam core)
       const portActive = v.bowPort || v.sternPort;
       const stbdActive = v.bowStbd || v.sternStbd;
 
       if (portActive) {
-        const jetW = (v.bowPort && v.sternPort ? 120 : 72) + Math.sin(now * 0.025) * 10;
+        const jetW = (v.bowPort && v.sternPort ? 126 : 78) + Math.sin(now * 0.025) * 10;
         const jg = ctx.createLinearGradient(dockLeft + 12, 0, dockLeft + 12 + jetW, 0);
-        jg.addColorStop(0, "rgba(224, 242, 254, 0.85)");
-        jg.addColorStop(0.5, "rgba(56, 189, 248, 0.5)");
+        jg.addColorStop(0, "rgba(240, 249, 255, 0.92)");
+        jg.addColorStop(0.45, "rgba(56, 189, 248, 0.55)");
         jg.addColorStop(1, "rgba(56, 189, 248, 0)");
         ctx.fillStyle = jg;
         ctx.beginPath();
         ctx.moveTo(dockLeft + 14, dockBottom - 26);
-        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 36);
-        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 6);
+        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 38);
+        ctx.lineTo(dockLeft + 14 + jetW, dockBottom - 4);
         ctx.lineTo(dockLeft + 14, dockBottom - 14);
         ctx.closePath();
         ctx.fill();
       }
 
       if (stbdActive) {
-        const jetW = (v.bowStbd && v.sternStbd ? 120 : 72) + Math.cos(now * 0.025) * 10;
+        const jetW = (v.bowStbd && v.sternStbd ? 126 : 78) + Math.cos(now * 0.025) * 10;
         const jg = ctx.createLinearGradient(dockRight - 12, 0, dockRight - 12 - jetW, 0);
-        jg.addColorStop(0, "rgba(224, 242, 254, 0.85)");
-        jg.addColorStop(0.5, "rgba(56, 189, 248, 0.5)");
+        jg.addColorStop(0, "rgba(240, 249, 255, 0.92)");
+        jg.addColorStop(0.45, "rgba(56, 189, 248, 0.55)");
         jg.addColorStop(1, "rgba(56, 189, 248, 0)");
         ctx.fillStyle = jg;
         ctx.beginPath();
         ctx.moveTo(dockRight - 14, dockBottom - 26);
-        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 36);
-        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 6);
+        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 38);
+        ctx.lineTo(dockRight - 14 - jetW, dockBottom - 4);
         ctx.lineTo(dockRight - 14, dockBottom - 14);
         ctx.closePath();
         ctx.fill();
@@ -481,23 +543,23 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
       }
       ctx.globalAlpha = 1;
 
-      // Valve Ports
-      ctx.fillStyle = portActive ? "#0284c7" : "#0f172a";
-      ctx.beginPath();
-      ctx.arc(dockLeft + 12, dockBottom - 20, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = portActive ? "#38bdf8" : "#64748b";
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      // Industrial Sluice Valve Ports with Metallic Flanges
+      const drawSluicePort = (vx: number, vy: number, active: boolean) => {
+        const vg = ctx.createRadialGradient(vx - 3, vy - 3, 2, vx, vy, 11);
+        vg.addColorStop(0, active ? "#7dd3fc" : "#475569");
+        vg.addColorStop(1, active ? "#0369a1" : "#0f172a");
+        ctx.fillStyle = vg;
+        ctx.beginPath();
+        ctx.arc(vx, vy, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = active ? "#bae6fd" : "#64748b";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      };
+      drawSluicePort(dockLeft + 12, dockBottom - 20, portActive);
+      drawSluicePort(dockRight - 12, dockBottom - 20, stbdActive);
 
-      ctx.fillStyle = stbdActive ? "#0284c7" : "#0f172a";
-      ctx.beginPath();
-      ctx.arc(dockRight - 12, dockBottom - 20, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = stbdActive ? "#38bdf8" : "#64748b";
-      ctx.stroke();
-
-      // Vessel Cross-Section (safely stays below top inclinometer even at 100%)
+      // Detailed HD Hyundai Samho Vessel Bow-On Cross-Section
       const midX = w / 2;
       const maxLift = Math.max(40, dockDepth * 0.42);
       const floatLift = st.waterLevel < 38 ? 0 : ((st.waterLevel - 38) / 62) * maxLift;
@@ -507,57 +569,135 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
       ctx.translate(midX, shipBaseY - 40);
       ctx.rotate((st.angle * Math.PI) / 180);
 
-      const shipW = Math.min(180, w * 0.36);
+      const shipW = Math.min(190, w * 0.38);
       const shipH = 74;
 
-      ctx.fillStyle = "#991b1b";
+      // Cast hull shadow
+      ctx.fillStyle = "rgba(2, 6, 23, 0.38)";
       ctx.beginPath();
-      ctx.roundRect(-shipW / 2, -shipH / 2 + 22, shipW, shipH - 22, [0, 0, 16, 16]);
+      ctx.roundRect(-shipW / 2 + 4, -shipH / 2 + 24, shipW, shipH - 20, [0, 0, 18, 18]);
       ctx.fill();
-      ctx.strokeStyle = "#f87171";
-      ctx.lineWidth = 2;
+
+      // Anti-fouling crimson lower hull with 3D lateral shading & bilge keels
+      const lowerGrad = ctx.createLinearGradient(-shipW / 2, 0, shipW / 2, 0);
+      lowerGrad.addColorStop(0, "#7f1d1d");
+      lowerGrad.addColorStop(0.3, "#b91c1c");
+      lowerGrad.addColorStop(0.55, "#dc2626");
+      lowerGrad.addColorStop(0.85, "#991b1b");
+      lowerGrad.addColorStop(1, "#450a0a");
+      ctx.fillStyle = lowerGrad;
+      ctx.beginPath();
+      ctx.roundRect(-shipW / 2, -shipH / 2 + 22, shipW, shipH - 22, [0, 0, 18, 18]);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(252, 165, 165, 0.55)";
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(-shipW / 2, -shipH / 2, shipW, 22);
-      ctx.strokeStyle = "#38bdf8";
-      ctx.strokeRect(-shipW / 2, -shipH / 2, shipW, 22);
+      // Bilge keel fins
+      ctx.fillStyle = "#7f1d1d";
+      ctx.fillRect(-shipW / 2 - 4, shipH / 2 - 14, 5, 6);
+      ctx.fillRect(shipW / 2 - 1, shipH / 2 - 14, 5, 6);
 
-      ctx.fillStyle = "#f97316";
-      for (let cx = -shipW / 2 + 10; cx < shipW / 2 - 12; cx += 22) {
-        ctx.fillRect(cx, -shipH / 2 - 13, 18, 13);
+      // White Boot-Top Waterline Plimsoll Stripe
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(-shipW / 2, -shipH / 2 + 20, shipW, 3);
+
+      // Upper Navy Steel Topside Freeboard with Brushed Steel Sheen
+      const topGrad = ctx.createLinearGradient(-shipW / 2, 0, shipW / 2, 0);
+      topGrad.addColorStop(0, "#0a1628");
+      topGrad.addColorStop(0.35, "#0f2a4a");
+      topGrad.addColorStop(0.65, "#1e3a5f");
+      topGrad.addColorStop(1, "#070f1d");
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(-shipW / 2, -shipH / 2, shipW, 21);
+      const steelPat = getSteelPattern(ctx, "navy");
+      if (steelPat) {
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = steelPat;
+        ctx.fillRect(-shipW / 2, -shipH / 2, shipW, 21);
+        ctx.restore();
       }
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(-shipW / 2, -shipH / 2, shipW, 21);
+
+      // Multi-tier 3D Corrugated ISO Container Stacks on Main Deck
+      const contColors = ["#ea580c", "#0284c7", "#059669", "#dc2626", "#2563eb", "#d97706"];
+      let ci = 0;
+      for (let cx = -shipW / 2 + 8; cx < shipW / 2 - 18; cx += 21) {
+        const tiers = Math.abs(cx) < shipW * 0.24 ? 2 : 1;
+        for (let t = 0; t < tiers; t++) {
+          const cy = -shipH / 2 - 12 - t * 12;
+          ctx.fillStyle = contColors[(ci + t * 2) % contColors.length];
+          ctx.fillRect(cx, cy, 18, 11);
+          ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+          ctx.fillRect(cx, cy, 18, 2.5);
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(cx, cy, 18, 11);
+        }
+        ci++;
+      }
+
+      // White Accommodation Bridge Superstructure & Radar Mast Silhouette Behind Containers
+      const brW = shipW * 0.42;
+      const brH = 18;
+      const brY = -shipH / 2 - 42;
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(-brW / 2, brY, brW, brH);
+      // Bridge wings
+      ctx.fillRect(-brW * 0.68, brY + 3, brW * 1.36, 5);
+      // Dark bridge windows
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(-brW * 0.4, brY + 4, brW * 0.8, 3.5);
+      // Radar mast & nav light
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, brY);
+      ctx.lineTo(0, brY - 12);
+      ctx.moveTo(-6, brY - 7);
+      ctx.lineTo(6, brY - 7);
+      ctx.stroke();
 
       ctx.restore();
 
-      // Top Inclinometer + Live Counter-Action Arrow Hint!
-      const gaugeW = 160;
-      const gaugeH = 22;
+      // Top Precision Inclinometer with Brushed Metallic Bezel
+      const gaugeW = 166;
+      const gaugeH = 24;
       const gx = midX - gaugeW / 2;
       const gy = 14;
+
+      const bezGrad = ctx.createLinearGradient(gx, gy, gx, gy + gaugeH);
+      bezGrad.addColorStop(0, "#475569");
+      bezGrad.addColorStop(0.5, "#0f172a");
+      bezGrad.addColorStop(1, "#334155");
+      ctx.fillStyle = bezGrad;
+      ctx.beginPath();
+      ctx.roundRect(gx - 2, gy - 2, gaugeW + 4, gaugeH + 4, 8);
+      ctx.fill();
 
       ctx.fillStyle = "#020617";
       ctx.beginPath();
       ctx.roundRect(gx, gy, gaugeW, gaugeH, 6);
       ctx.fill();
-      ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 2;
-      ctx.stroke();
 
       const safeWidth = 48;
-      ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
+      ctx.fillStyle = "rgba(34, 197, 94, 0.28)";
       ctx.fillRect(midX - safeWidth / 2, gy + 2, safeWidth, gaugeH - 4);
-      ctx.strokeStyle = "#22c55e";
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 1.4;
       ctx.strokeRect(midX - safeWidth / 2, gy + 2, safeWidth, gaugeH - 4);
 
       const bubbleX = midX + Math.max(-68, Math.min(68, st.angle * 18));
       ctx.beginPath();
-      ctx.arc(bubbleX, gy + gaugeH / 2, 7, 0, Math.PI * 2);
+      ctx.arc(bubbleX, gy + gaugeH / 2, 7.2, 0, Math.PI * 2);
       ctx.fillStyle =
         Math.abs(st.angle) <= 1.0 ? "#22c55e" : Math.abs(st.angle) <= 2.3 ? "#facc15" : "#f43f5e";
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
       // Intuitive Real-Time Directional Hint next to Inclinometer
@@ -573,6 +713,8 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
           gy + gaugeH / 2
         );
       }
+
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.24 });
 
       fx.renderWorldFX(ctx);
       fx.renderScreenFX(ctx, w, h);
@@ -647,40 +789,43 @@ export default function DockWaterGame({ onFinish }: DockWaterGameProps) {
 
         {/* Crisp 3-Step READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center mb-2.5 text-cyan-400">
-              <Waves className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">드라이도크 안전 진수식</h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              좌·우 밸브로 수평을 유지하며 도크 해수를 100% 채워 선박을 띄우세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="dockwater" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-cyan-400 mb-0.5">[1·3] 좌현 / [2·4] 우현</div>
-                <div className="text-xs font-bold text-white">주수 밸브 개폐</div>
-                <div className="text-[11px] text-slate-400">Space 전체 열기/닫기</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">수평 균형 원리</div>
-                <div className="text-xs font-bold text-white">기울어진 쪽 밸브 열기</div>
-                <div className="text-[11px] text-slate-400">우측 기울면 → 우현[2·4] 개방</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-rose-400 mb-0.5">안전 한계 ±3.8°</div>
-                <div className="text-xs font-bold text-white">녹색(±1°) 유지 보너스</div>
-                <div className="text-[11px] text-slate-400">100% 수위 달성 시 완료</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="dockwater"
+                title="드라이도크 안전 진수식"
+                subtitle="좌·우 밸브로 수평을 유지하며 도크 해수를 100% 채워 선박을 띄우세요."
+                icon={<Waves className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              주수 진수 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-cyan-400 mb-0.5">[1·3] 좌현 / [2·4] 우현</div>
+                  <div className="text-xs font-bold text-white">주수 밸브 개폐</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">Space 전체 열기/닫기</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">수평 균형 원리</div>
+                  <div className="text-xs font-bold text-white">기울어진 쪽 밸브 열기</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">우측 기울면 → 우현[2·4] 개방</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-rose-400 mb-0.5">안전 한계 ±3.8°</div>
+                  <div className="text-xs font-bold text-white">녹색(±1°) 유지 보너스</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">100% 수위 달성 시 완료</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-cyan-600/30 flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                주수 진수 시작
+              </button>
+            </div>
           </div>
         )}
 

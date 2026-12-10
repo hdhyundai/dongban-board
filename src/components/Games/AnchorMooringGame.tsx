@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -14,6 +15,12 @@ import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  drawDetailedShipTopDown,
+  drawOceanSurface,
+  getConcretePattern,
+} from "../../lib/gameGraphics";
 
 interface AnchorMooringGameProps {
   onFinish: (score: number) => void;
@@ -317,70 +324,101 @@ export default function AnchorMooringGame({ onFinish }: AnchorMooringGameProps) 
       const shake = fx.getShakeOffset();
       ctx.translate(shake.x, shake.y);
 
-      // 1. Ocean Water
-      const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
-      oceanGrad.addColorStop(0, "#082f49");
-      oceanGrad.addColorStop(0.55, "#0c4a6e");
-      oceanGrad.addColorStop(1, "#0369a1");
-      ctx.fillStyle = oceanGrad;
-      ctx.fillRect(-10, -10, w + 20, h + 20);
+      // 1. Layered Harbor Ocean Surface
+      drawOceanSurface(ctx, w, h, now * 0.001, {
+        scrollX: now * 0.012,
+        style: "harbor",
+        waveAmp: 0.72,
+      });
 
-      // Wave lines
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
-      ctx.lineWidth = 1;
-      for (let y = fenderBottomY + 18; y < h; y += 30) {
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 28) {
-          const wy = y + Math.sin(x * 0.04 + now * 0.003) * 2.5;
-          if (x === 0) ctx.moveTo(x, wy);
-          else ctx.lineTo(x, wy);
-        }
-        ctx.stroke();
-      }
-
-      // 2. Concrete Mooring Quay
-      ctx.fillStyle = "#334155";
+      // 2. Textured Concrete Mooring Quay Apron with Crane Rails & Bollards
+      const concretePat = getConcretePattern(ctx, "dark");
+      ctx.fillStyle = concretePat || "#334155";
       ctx.fillRect(0, 0, w, quayH);
+      // Quay concrete coping & drop shadow onto water
+      ctx.fillStyle = "rgba(2, 6, 23, 0.42)";
+      ctx.fillRect(0, quayH, w, 10);
       ctx.fillStyle = "#1e293b";
       ctx.fillRect(0, quayH - 5, w, 5);
 
-      for (let sx = 0; sx < w; sx += 30) {
-        ctx.fillStyle = (sx / 30) % 2 === 0 ? "#facc15" : "#0f172a";
-        ctx.fillRect(sx, quayH - 12, 30, 7);
+      // Steel gantry crane rail embedded in quay apron
+      ctx.fillStyle = "#64748b";
+      ctx.fillRect(0, quayH - 42, w, 2.5);
+      ctx.fillStyle = "rgba(2, 6, 23, 0.5)";
+      ctx.fillRect(0, quayH - 39.5, w, 1.5);
+
+      // Industrial safety curb stripe
+      for (let sx = 0; sx < w; sx += 28) {
+        ctx.fillStyle = (sx / 28) % 2 === 0 ? "#eab308" : "#0f172a";
+        ctx.fillRect(sx, quayH - 12, 28, 7);
       }
 
-      // Pier Bollards
+      // Detailed Cast-Iron Pier Bollards
       const scaleX = Math.min(1, (w - 60) / 480);
       MOORING_LINES.forEach((line) => {
         const bx = midX + line.bollardOffsetX * scaleX;
         const by = quayH - 28;
-        ctx.fillStyle = "#0f172a";
+        // Base flange shadow & steel plate
+        ctx.fillStyle = "rgba(2, 6, 23, 0.6)";
         ctx.beginPath();
-        ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+        ctx.arc(bx + 2, by + 2, 10, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = line.color;
+        ctx.fillStyle = "#1e293b";
         ctx.beginPath();
-        ctx.arc(bx, by, 5, 0, Math.PI * 2);
+        ctx.arc(bx, by, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Specular bollard cap
+        const capGrad = ctx.createRadialGradient(bx - 2, by - 2, 1, bx, by, 6);
+        capGrad.addColorStop(0, "#ffffff");
+        capGrad.addColorStop(0.4, line.color);
+        capGrad.addColorStop(1, "#0f172a");
+        ctx.fillStyle = capGrad;
+        ctx.beginPath();
+        ctx.arc(bx, by, 5.8, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = "#e2e8f0";
         ctx.font = getGameCanvasFont(10, "bold");
         ctx.textAlign = "center";
-        ctx.fillText(`#${line.id + 1}`, bx, by - 13);
+        ctx.fillText(`#${line.id + 1}`, bx, by - 14);
       });
 
-      // 3. Yokohama Rubber Fenders (mounted cleanly below quay edge)
+      // 3. Ribbed Yokohama Pneumatic Rubber Fenders (compress visually on ship contact)
       const distPx = Math.max(0, s.shipY - minShipY);
       const fenderSquish = Math.max(0, 1 - distPx / 12) * 5;
       for (let fxOff = -190; fxOff <= 190; fxOff += 95) {
         const fxPos = midX + fxOff * scaleX;
+        const fw = 34 + fenderSquish * 0.8;
         const fh = 22 - fenderSquish;
-        ctx.fillStyle = "#09090b";
+        // Foam ripple around fender waterline
+        ctx.strokeStyle = fenderSquish > 1.5 ? "rgba(167, 243, 208, 0.5)" : "rgba(224, 242, 254, 0.25)";
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.roundRect(fxPos - 16 - fenderSquish * 0.4, quayH, 32 + fenderSquish * 0.8, fh, 6);
+        ctx.roundRect(fxPos - fw / 2 - 3, quayH - 1, fw + 6, fh + 4, 8);
+        ctx.stroke();
+
+        const fGrad = ctx.createLinearGradient(fxPos, quayH, fxPos, quayH + fh);
+        fGrad.addColorStop(0, "#3f3f46");
+        fGrad.addColorStop(0.4, "#18181b");
+        fGrad.addColorStop(1, "#09090b");
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.roundRect(fxPos - fw / 2, quayH, fw, fh, 7);
         ctx.fill();
+
+        // Rubber tire-net ribs
+        ctx.strokeStyle = "rgba(161, 161, 170, 0.42)";
+        ctx.lineWidth = 1.2;
+        for (let rx = fxPos - fw * 0.3; rx <= fxPos + fw * 0.3; rx += fw * 0.2) {
+          ctx.beginPath();
+          ctx.moveTo(rx, quayH + 2);
+          ctx.lineTo(rx, quayH + fh - 2);
+          ctx.stroke();
+        }
         ctx.strokeStyle = fenderSquish > 1.5 ? "#34d399" : "#71717a";
         ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(fxPos - fw / 2, quayH, fw, fh, 7);
         ctx.stroke();
       }
 
@@ -432,50 +470,42 @@ export default function AnchorMooringGame({ onFinish }: AnchorMooringGameProps) 
         ctx.stroke();
       });
 
-      // 5. Container Ship Hull
+      // 5. High-Detail HD Hyundai Samho Container Vessel Hull (Bow facing Right +X)
       ctx.save();
       ctx.translate(midX, s.shipY);
       ctx.rotate(s.shipAngle);
 
       const hw = 195 * scaleX;
-      ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
-      ctx.fillRect(-hw + 6, -SHIP_HALF_H + 6, hw * 2, SHIP_HALF_H * 2);
+      ctx.save();
+      ctx.rotate(Math.PI / 2); // Point -Y bow cleanly to +X (Right)
+      drawDetailedShipTopDown(ctx, {
+        length: hw * 2.08,
+        beam: SHIP_HALF_H * 2,
+        type: "container",
+        hullColor: "#002C6C",
+        deckColor: "#0f294a",
+        time: now * 0.001,
+        speedRatio: 0.08,
+      });
+      ctx.restore();
 
-      ctx.fillStyle = "#002C6C";
-      ctx.beginPath();
-      ctx.moveTo(hw + 14, 0); // Bow on right
-      ctx.lineTo(hw - 20, -SHIP_HALF_H);
-      ctx.lineTo(-hw, -SHIP_HALF_H);
-      ctx.lineTo(-hw, SHIP_HALF_H);
-      ctx.lineTo(hw - 20, SHIP_HALF_H);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Deck containers
-      const cColors = ["#0284c7", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6"];
-      for (let bx = -hw + 36; bx < hw - 36; bx += 22) {
-        for (let by = -28; by <= 16; by += 16) {
-          ctx.fillStyle = cColors[Math.abs(Math.floor(bx + by)) % cColors.length];
-          ctx.fillRect(bx, by, 17, 12);
-        }
-      }
-
-      // Aft Bridge (Left)
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(-hw + 8, -24, 22, 48);
-      ctx.fillStyle = "#0284c7";
-      ctx.fillRect(-hw + 12, -20, 14, 40);
-
-      // Clear Left(선미) / Right(선수) labels on hull so player immediately knows which winch pulls which side!
-      ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.font = getGameCanvasFont(10, "black");
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("◀ 선미 (3·4번)", -hw * 0.45, 0);
-      ctx.fillText("선수 (1·2번) ▶", hw * 0.42, 0);
+      // Clear Stern(선미) / Bow(선수) control badges on hull
+      const drawHullTag = (tx: number, text: string) => {
+        ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
+        ctx.beginPath();
+        ctx.roundRect(tx - 46, -10, 92, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = getGameCanvasFont(9.5, "black");
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, tx, 0.5);
+      };
+      drawHullTag(-hw * 0.44, "◀ 선미 (3·4번)");
+      drawHullTag(hw * 0.4, "선수 (1·2번) ▶");
 
       ctx.restore();
 
@@ -537,6 +567,8 @@ export default function AnchorMooringGame({ onFinish }: AnchorMooringGameProps) 
         ctx.fillText(`${Math.round(ratio * 100)}%`, rx, ry);
       }
 
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.24 });
+
       fx.renderWorldFX(ctx);
       fx.renderScreenFX(ctx, w, h);
 
@@ -597,40 +629,43 @@ export default function AnchorMooringGame({ onFinish }: AnchorMooringGameProps) 
 
         {/* Crisp 3-Step READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/40 flex items-center justify-center mb-2.5 text-sky-400">
-              <Anchor className="w-6 h-6" />
-            </div>
-            <h2 className="text-lg sm:text-xl font-black text-white mb-1">안벽 4-포인트 윈치 계류</h2>
-            <p className="text-slate-300 text-xs sm:text-sm mb-4">
-              4개 윈치로 선박을 안벽 펜더에 수평으로 밀착시켜 3.5초간 유지하세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="mooring" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-sky-400 mb-0.5">[1·2·3·4] / 버튼</div>
-                <div className="text-xs font-bold text-white">개별 윈치 당김</div>
-                <div className="text-[11px] text-slate-400">[Q·W·E·R]로 줄 풀기</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-amber-400 mb-0.5">[Space] 균등 당김</div>
-                <div className="text-xs font-bold text-white">4줄 동시 당기기</div>
-                <div className="text-[11px] text-slate-400">좌(선미)·우(선수) 기울기 보정</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">완료 조건 (3.5초)</div>
-                <div className="text-xs font-bold text-white">거리 0.6m · 편각 ±2°</div>
-                <div className="text-[11px] text-slate-400">장력 220~680kN (820 초과 파단)</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="mooring"
+                title="안벽 4-포인트 윈치 계류"
+                subtitle="4개 윈치로 선박을 안벽 펜더에 수평으로 밀착시켜 3.5초간 유지하세요."
+                icon={<Anchor className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              계류 작전 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-sky-400 mb-0.5">[1·2·3·4] / 버튼</div>
+                  <div className="text-xs font-bold text-white">개별 윈치 당김</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">[Q·W·E·R]로 줄 풀기</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-amber-400 mb-0.5">[Space] 균등 당김</div>
+                  <div className="text-xs font-bold text-white">4줄 동시 당기기</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">좌(선미)·우(선수) 기울기 보정</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">완료 조건 (3.5초)</div>
+                  <div className="text-xs font-bold text-white">거리 0.6m · 편각 ±2°</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">장력 220~680kN (820 초과 파단)</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                계류 작전 시작
+              </button>
+            </div>
           </div>
         )}
 

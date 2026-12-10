@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -15,6 +16,10 @@ import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  getCorrugatedInvarPattern,
+} from "../../lib/gameGraphics";
 
 interface LNGTankInspectGameProps {
   onFinish: (score: number) => void;
@@ -488,58 +493,18 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
       const shake = fx.getShakeOffset();
       ctx.translate(shake.x, shake.y);
 
-      // 1. Cryogenic Stainless Steel Base
-      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-      bgGrad.addColorStop(0, "#091326");
-      bgGrad.addColorStop(0.5, "#11213d");
-      bgGrad.addColorStop(1, "#08101e");
-      ctx.fillStyle = bgGrad;
+      // 1 & 2. Authentic 3D Embossed GTT Mark-III Corrugated Stainless-Steel Invar Membrane
+      const invarPat = getCorrugatedInvarPattern(ctx);
+      ctx.fillStyle = invarPat || "#0c1b2e";
       ctx.fillRect(-10, -10, w + 20, h + 20);
 
-      // 2. GTT Mark-III Corrugated Stainless Steel Membrane Panels
-      const stepX = 72;
-      const stepY = 58;
-
-      // Subtle panel sheen
-      for (let y = 0; y < h; y += stepY) {
-        // Horizontal corrugation ridge (3-tone metallic bevel)
-        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
-        ctx.fillRect(0, y - 3, w, 3);
-        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
-        ctx.fillRect(0, y + 1, w, 3);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
-      for (let x = 0; x < w; x += stepX) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-        ctx.fillRect(x - 3, 0, 3, h);
-        ctx.fillStyle = "rgba(15, 23, 42, 0.5)";
-        ctx.fillRect(x + 1, 0, 3, h);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-      }
-
-      // Embossed corrugation knuckle intersections
-      ctx.fillStyle = "rgba(226, 232, 240, 0.12)";
-      for (let y = 0; y < h; y += stepY) {
-        for (let x = 0; x < w; x += stepX) {
-          ctx.beginPath();
-          ctx.moveTo(x, y - 5);
-          ctx.lineTo(x + 5, y);
-          ctx.lineTo(x, y + 5);
-          ctx.lineTo(x - 5, y);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
+      // Cryogenic overhead cold-lamp metallic sheen across corrugated stainless tank wall
+      const coldSheen = ctx.createRadialGradient(w * 0.5, h * 0.25, 24, w * 0.5, h * 0.45, Math.max(w, h) * 0.78);
+      coldSheen.addColorStop(0, "rgba(186, 230, 253, 0.16)");
+      coldSheen.addColorStop(0.55, "rgba(14, 116, 144, 0.05)");
+      coldSheen.addColorStop(1, "rgba(2, 6, 23, 0.52)");
+      ctx.fillStyle = coldSheen;
+      ctx.fillRect(-10, -10, w + 20, h + 20);
 
       // 3. Sweeping NDT LiDAR Scanline
       const scanTop = s.scanY - 40;
@@ -704,22 +669,22 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
         ctx.restore();
       }
 
-      // 9. Dual-Layer Plasma Laser Beams
+      // 9. Additive Volumetric Plasma NDT Laser Beams
       for (const l of s.lasers) {
         ctx.save();
-        ctx.globalAlpha = Math.max(0, l.alpha);
+        ctx.globalCompositeOperation = "lighter";
         ctx.lineCap = "round";
 
-        // Outer glow
+        // Outer volumetric bloom
         ctx.strokeStyle = l.color;
-        ctx.lineWidth = l.width * 2.4;
-        ctx.globalAlpha = Math.max(0, l.alpha * 0.35);
+        ctx.lineWidth = l.width * 3.2;
+        ctx.globalAlpha = Math.max(0, l.alpha * 0.32);
         ctx.beginPath();
         ctx.moveTo(l.startX, l.startY);
         ctx.lineTo(l.targetX, l.targetY);
         ctx.stroke();
 
-        // Core beam
+        // Core plasma beam
         ctx.globalAlpha = Math.max(0, l.alpha);
         ctx.strokeStyle = l.color;
         ctx.lineWidth = l.width;
@@ -730,21 +695,25 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
 
         // Hot white filament
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = Math.max(1.2, l.width * 0.42);
+        ctx.lineWidth = Math.max(1.2, l.width * 0.45);
         ctx.beginPath();
         ctx.moveTo(l.startX, l.startY);
         ctx.lineTo(l.targetX, l.targetY);
         ctx.stroke();
 
-        // Impact flash dot
-        ctx.fillStyle = "#ffffff";
+        // Impact lens flare burst
+        const flare = ctx.createRadialGradient(l.targetX, l.targetY, 1, l.targetX, l.targetY, 16 * l.alpha);
+        flare.addColorStop(0, "#ffffff");
+        flare.addColorStop(0.4, l.color);
+        flare.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = flare;
         ctx.beginPath();
-        ctx.arc(l.targetX, l.targetY, 6 * l.alpha, 0, Math.PI * 2);
+        ctx.arc(l.targetX, l.targetY, Math.max(1, 16 * l.alpha), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
 
-      // 10. Bottom-Center NDT Laser Emitter Turret
+      // 10. Precision Bottom-Center Metallic NDT Laser Emitter Turret
       const turretX = w / 2;
       const turretY = h - 8;
       const aimAngle = Math.atan2(s.mouseY - turretY, s.mouseX - turretX);
@@ -752,28 +721,49 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
 
       ctx.save();
       ctx.translate(turretX, turretY);
-      // Base mount
-      ctx.fillStyle = "#0f172a";
-      ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 2;
+      // Machined armored dome base mount
+      const baseGrad = ctx.createRadialGradient(-5, -8, 3, 0, 0, 26);
+      baseGrad.addColorStop(0, "#64748b");
+      baseGrad.addColorStop(0.55, "#1e293b");
+      baseGrad.addColorStop(1, "#020617");
+      ctx.fillStyle = baseGrad;
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 22, Math.PI, 0);
+      ctx.arc(0, 0, 24, Math.PI, 0);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Rotating emitter barrel
+      // Rotating laser optic barrel
       ctx.rotate(aimAngle);
-      ctx.fillStyle = "#1e293b";
+      const barGrad = ctx.createLinearGradient(0, -6, 0, 6);
+      barGrad.addColorStop(0, "#94a3b8");
+      barGrad.addColorStop(0.5, "#334155");
+      barGrad.addColorStop(1, "#0f172a");
+      ctx.fillStyle = barGrad;
       ctx.strokeStyle = activeColor;
-      ctx.lineWidth = 1.6;
-      ctx.fillRect(0, -5, 24, 10);
-      ctx.strokeRect(0, -5, 24, 10);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(0, -5.5, 26, 11, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing optical emitter lens
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       ctx.fillStyle = activeColor;
       ctx.beginPath();
-      ctx.arc(24, 0, 3.5, 0, Math.PI * 2);
+      ctx.arc(26, 0, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(26, 0, 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      ctx.restore();
+
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.25 });
 
       // 11. World FX (shockwaves & sparks)
       fx.renderWorldFX(ctx);
@@ -1115,85 +1105,90 @@ export default function LNGTankInspectGame({ onFinish }: LNGTankInspectGameProps
 
         {/* Start / Game Over Overlay */}
         {gameState !== "PLAYING" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-5 z-20 text-center animate-in fade-in duration-200">
-            <div
-              className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-3 shadow-xl ${
-                gameState === "GAMEOVER" && endReason === "BREACH"
-                  ? "bg-gradient-to-br from-rose-500 to-red-700 shadow-rose-500/20"
-                  : "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20"
-              }`}
-            >
-              {gameState === "GAMEOVER" && endReason === "BREACH" ? (
-                <ShieldAlert className="w-7 h-7 text-white stroke-[2.2]" />
-              ) : (
-                <Scan className="w-7 h-7 text-white stroke-[2.5]" />
-              )}
-            </div>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-5 z-20 text-center animate-in fade-in duration-200 overflow-y-auto">
+            <GameIntroBackdrop gameId="lnginspect" />
 
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1 tracking-tight">
-              {gameState === "READY"
-                ? "LNG 화물창 레이저 검사"
-                : endReason === "CLEAR"
-                ? "기밀 검사 합격 완료!"
-                : "누설 임계치 초과"}
-            </h3>
-
-            {gameState === "READY" ? (
-              <>
-                <p className="text-xs sm:text-sm text-slate-300 mb-4">
-                  결함 색상에 맞는 주파수를 선택하고 클릭해 모두 제거하세요.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                    <div className="text-[11px] font-black text-cyan-400 mb-0.5">1·2·3 / 휠 / 우클릭</div>
-                    <div className="text-xs font-bold text-white">주파수 전환</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">파랑120 · 주황240 · 빨강480</div>
-                  </div>
-                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                    <div className="text-[11px] font-black text-emerald-400 mb-0.5">결함 클릭</div>
-                    <div className="text-xs font-bold text-white">색상 일치 시 격파</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">★골든 결함은 점수 2.5배</div>
-                  </div>
-                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                    <div className="text-[11px] font-black text-amber-400 mb-0.5">Q (EMP 100%)</div>
-                    <div className="text-xs font-bold text-white">전체 일괄 스캔</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">화면의 모든 결함 즉시 제거</div>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="grid grid-cols-3 gap-2.5 mb-5 w-full max-w-sm">
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
-                  <div className="text-[10px] text-slate-400">최종 점수</div>
-                  <div className="text-base font-black text-emerald-400 tabular-nums">
-                    {score.toLocaleString()}
-                  </div>
-                </div>
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
-                  <div className="text-[10px] text-slate-400">제거 / 최대콤보</div>
-                  <div className="text-base font-black text-white tabular-nums">
-                    {clearedCount} / {stateRef.current.maxCombo}
-                  </div>
-                </div>
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
-                  <div className="text-[10px] text-slate-400">명중률</div>
-                  <div className="text-base font-black text-cyan-400 tabular-nums">{accuracy}%</div>
-                </div>
-              </div>
-            )}
-
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
-            >
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
               {gameState === "READY" ? (
-                <Play className="w-4 h-4 fill-current" />
+                <>
+                  <GameIntroBanner
+                    gameId="lnginspect"
+                    title="LNG 화물창 레이저 검사"
+                    subtitle="결함 색상에 맞는 주파수를 선택하고 클릭해 모두 제거하세요."
+                    icon={<Scan className="w-3.5 h-3.5" />}
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                    <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                      <div className="text-[11px] font-black text-cyan-400 mb-0.5">1·2·3 / 휠 / 우클릭</div>
+                      <div className="text-xs font-bold text-white">주파수 전환</div>
+                      <div className="text-[11px] text-slate-300 mt-0.5">파랑120 · 주황240 · 빨강480</div>
+                    </div>
+                    <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                      <div className="text-[11px] font-black text-emerald-400 mb-0.5">결함 클릭</div>
+                      <div className="text-xs font-bold text-white">색상 일치 시 격파</div>
+                      <div className="text-[11px] text-slate-300 mt-0.5">★골든 결함은 점수 2.5배</div>
+                    </div>
+                    <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                      <div className="text-[11px] font-black text-amber-400 mb-0.5">Q (EMP 100%)</div>
+                      <div className="text-xs font-bold text-white">전체 일괄 스캔</div>
+                      <div className="text-[11px] text-slate-300 mt-0.5">화면의 모든 결함 즉시 제거</div>
+                    </div>
+                  </div>
+                </>
               ) : (
-                <RotateCcw className="w-4 h-4" />
+                <>
+                  <div
+                    className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-3 shadow-xl ${
+                      endReason === "BREACH"
+                        ? "bg-gradient-to-br from-rose-500 to-red-700 shadow-rose-500/20"
+                        : "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20"
+                    }`}
+                  >
+                    {endReason === "BREACH" ? (
+                      <ShieldAlert className="w-7 h-7 text-white stroke-[2.2]" />
+                    ) : (
+                      <Scan className="w-7 h-7 text-white stroke-[2.5]" />
+                    )}
+                  </div>
+
+                  <h3 className="text-lg sm:text-xl font-black text-white mb-3 tracking-tight">
+                    {endReason === "CLEAR" ? "기밀 검사 합격 완료!" : "누설 임계치 초과"}
+                  </h3>
+
+                  <div className="grid grid-cols-3 gap-2.5 mb-5 w-full max-w-sm">
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                      <div className="text-[10px] text-slate-400">최종 점수</div>
+                      <div className="text-base font-black text-emerald-400 tabular-nums">
+                        {score.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                      <div className="text-[10px] text-slate-400">제거 / 최대콤보</div>
+                      <div className="text-base font-black text-white tabular-nums">
+                        {clearedCount} / {stateRef.current.maxCombo}
+                      </div>
+                    </div>
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-xl py-2.5 px-2">
+                      <div className="text-[10px] text-slate-400">명중률</div>
+                      <div className="text-base font-black text-cyan-400 tabular-nums">{accuracy}%</div>
+                    </div>
+                  </div>
+                </>
               )}
-              <span>{gameState === "READY" ? "레이저 검사 시작" : "다시 검사"}</span>
-            </button>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+              >
+                {gameState === "READY" ? (
+                  <Play className="w-4 h-4 fill-current" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" />
+                )}
+                <span>{gameState === "READY" ? "레이저 검사 시작" : "다시 검사"}</span>
+              </button>
+            </div>
           </div>
         )}
       </div>

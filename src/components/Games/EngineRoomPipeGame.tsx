@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import { drawAtmosphericOverlay, getDiamondPlatePattern } from "../../lib/gameGraphics";
 
 interface EngineRoomPipeGameProps {
   onFinish: (score: number) => void;
@@ -533,32 +535,24 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
       }
 
       // -------------------------------------------------------------
-      // DRAW BACKGROUND & ENGINE ROOM CAD ENVIRONMENT
+      // DRAW BACKGROUND & MARINE ENGINE-ROOM DIAMOND-PLATE DECK
       // -------------------------------------------------------------
-      // Blueprint deep marine gradient
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-      bgGrad.addColorStop(0, "#080f1d");
-      bgGrad.addColorStop(0.5, "#0b172a");
-      bgGrad.addColorStop(1, "#070d18");
-      ctx.fillStyle = bgGrad;
+      const diamondPat = getDiamondPlatePattern(ctx);
+      ctx.fillStyle = diamondPat || "#0b172a";
       ctx.fillRect(0, 0, w, h);
 
-      // Industrial Steel Deck Floor Plates & Seams
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.05)";
+      // Subtle overhead engine-room lamp & depth gradient
+      const lampGrad = ctx.createRadialGradient(w * 0.5, h * 0.35, 30, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      lampGrad.addColorStop(0, "rgba(56, 189, 248, 0.12)");
+      lampGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.36)");
+      lampGrad.addColorStop(1, "rgba(2, 6, 23, 0.78)");
+      ctx.fillStyle = lampGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Bolted bulkhead frame border around pipe manifold
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
       ctx.lineWidth = 1;
-      const plateSize = 40;
-      for (let px = 0; px < w; px += plateSize) {
-        ctx.beginPath();
-        ctx.moveTo(px, 0);
-        ctx.lineTo(px, h);
-        ctx.stroke();
-      }
-      for (let py = 0; py < h; py += plateSize) {
-        ctx.beginPath();
-        ctx.moveTo(0, py);
-        ctx.lineTo(w, py);
-        ctx.stroke();
-      }
+      ctx.strokeRect(94, 39, GRID_COLS * 86 + 12, GRID_ROWS * 76 + 12);
 
       // CAD Technical Grid Coordinate Lines
       const cellW = 86;
@@ -877,25 +871,31 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
       }
 
       // -------------------------------------------------------------
-      // DRAW FLUID PARTICLES & LEAK MIST SPRAYS
+      // DRAW GLOWING PRESSURIZED FLUID PARTICLES & LEAK MIST SPRAYS
       // -------------------------------------------------------------
       ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       for (const p of s.particles) {
-        ctx.fillStyle = `rgba(125, 211, 252, ${p.alpha})`;
+        ctx.fillStyle = `rgba(186, 230, 253, ${(p.alpha * 0.9).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.size * 1.15, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Draw high-pressure leak bursts
+      // Draw high-pressure leak bursts with steam halo
       for (const lp of s.leakParticles) {
         const leakAlpha = Math.max(0, 1 - lp.life / lp.maxLife);
-        ctx.fillStyle = `rgba(239, 68, 68, ${leakAlpha})`;
+        ctx.fillStyle = `rgba(248, 113, 113, ${(leakAlpha * 0.85).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(lp.x, lp.y, lp.size, 0, Math.PI * 2);
+        ctx.arc(lp.x, lp.y, lp.size * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 255, 255, ${(leakAlpha * 0.65).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lp.x, lp.y, lp.size * 0.55, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.22 });
 
       // -------------------------------------------------------------
       // ANALOG BOURDON TUBE HYDROSTATIC PRESSURE GAUGE (HUD)
@@ -1186,43 +1186,43 @@ export default function EngineRoomPipeGame({ onFinish }: EngineRoomPipeGameProps
 
         {/* READY / Intro Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/88 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center text-white z-20">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center mb-3 text-cyan-400 shadow-xl shadow-cyan-500/20">
-              <Activity className="w-6 h-6" />
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-5 text-center text-white z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="pipe" />
+
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="pipe"
+                title="기관실 냉각수 배관 연결"
+                subtitle="왼쪽 해수 펌프에서 오른쪽 열교환기까지 배관을 끊김 없이 연결하세요."
+                icon={<Activity className="w-3.5 h-3.5" />}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-cyan-400 mb-0.5">1. 배관 클릭</div>
+                  <div className="text-xs font-bold text-white">90° 회전 조립</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">각 노드를 눌러 방향 맞추기</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. 좌→우 연결</div>
+                  <div className="text-xs font-bold text-white">냉각수 통수 확인</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">연결되면 파란 냉각수가 흐름</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-amber-400 mb-0.5">3. 16 BAR 버튼</div>
+                  <div className="text-xs font-bold text-white">수압 가압 합격</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">연결 완료 후 하단 버튼 클릭</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black rounded-xl shadow-lg shadow-cyan-600/30 text-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>배관 연결 시작</span>
+              </button>
             </div>
-
-            <h3 className="text-lg sm:text-xl font-black mb-1 text-white">
-              기관실 냉각수 배관 연결
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              왼쪽 해수 펌프에서 오른쪽 열교환기까지 배관을 끊김 없이 연결하세요.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-cyan-400 mb-0.5">1. 배관 클릭</div>
-                <div className="text-xs font-bold text-white">90° 회전 조립</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">각 노드를 눌러 방향 맞추기</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. 좌→우 연결</div>
-                <div className="text-xs font-bold text-white">냉각수 통수 확인</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">연결되면 파란 냉각수가 흐름</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-amber-400 mb-0.5">3. 16 BAR 버튼</div>
-                <div className="text-xs font-bold text-white">수압 가압 합격</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">연결 완료 후 하단 버튼 클릭</div>
-              </div>
-            </div>
-
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black rounded-xl shadow-lg shadow-cyan-600/30 text-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>배관 연결 시작</span>
-            </button>
           </div>
         )}
 

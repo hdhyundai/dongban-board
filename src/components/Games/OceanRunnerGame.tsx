@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -16,6 +17,11 @@ import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  drawDetailedShipTopDown,
+  drawOceanSurface,
+} from "../../lib/gameGraphics";
 
 interface OceanRunnerGameProps {
   onFinish: (score: number) => void;
@@ -472,36 +478,22 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
       const shake = fx.getShakeOffset();
       ctx.translate(shake.x, shake.y);
 
-      // 1. Dynamic Ocean Backdrop per Sea Phase
-      const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
-      if (phase === 0) {
-        oceanGrad.addColorStop(0, "#082f49");
-        oceanGrad.addColorStop(0.55, "#0369a1");
-        oceanGrad.addColorStop(1, "#0284c7");
-      } else if (phase === 1) {
-        oceanGrad.addColorStop(0, "#0b1e3b");
-        oceanGrad.addColorStop(0.55, "#0f3d6e");
-        oceanGrad.addColorStop(1, "#0369a1");
-      } else {
-        oceanGrad.addColorStop(0, "#030917");
-        oceanGrad.addColorStop(0.6, "#081c36");
-        oceanGrad.addColorStop(1, "#0c2d4d");
-      }
-      ctx.fillStyle = oceanGrad;
-      ctx.fillRect(-16, -16, w + 32, h + 32);
-
-      // Animated Swell Wave Lines
-      ctx.strokeStyle = phase === 2 ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.13)";
-      ctx.lineWidth = 1.4;
-      const waveSpacing = 36;
-      for (let y = -waveSpacing + s.waterOffset; y < h + waveSpacing; y += waveSpacing) {
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 36) {
-          const waveY = y + Math.sin(x * 0.025 + time * 0.003 + y * 0.02) * 3.5;
-          if (x === 0) ctx.moveTo(x, waveY);
-          else ctx.lineTo(x, waveY);
-        }
-        ctx.stroke();
+      // 1. Dynamic Layered Maritime Ocean with Caustics & Rolling Swells
+      drawOceanSurface(ctx, w, h, time * 0.001, {
+        scrollY: s.waterOffset + s.distance * 8,
+        style: phase === 2 ? "harbor" : "deep",
+        waveAmp: phase === 1 ? 1.25 : 0.95,
+      });
+      if (phase === 2) {
+        ctx.fillStyle = "rgba(2, 6, 23, 0.42)";
+        ctx.fillRect(-16, -16, w + 32, h + 32);
+      } else if (phase === 0) {
+        // Subtle sunlit coastal water sheen in Yeongam Bay
+        const sunGlint = ctx.createLinearGradient(0, 0, w, h);
+        sunGlint.addColorStop(0, "rgba(56, 189, 248, 0.14)");
+        sunGlint.addColorStop(1, "rgba(14, 116, 144, 0.04)");
+        ctx.fillStyle = sunGlint;
+        ctx.fillRect(0, 0, w, h);
       }
 
       // Turbo Speed Lines at viewport edges
@@ -546,47 +538,82 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
         ctx.translate(obs.x, obs.y + bob);
 
         if (obs.type === "container") {
-          // Water ripple under floating container
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+          const cw = obs.width;
+          const ch = obs.height;
+          // Animated water ripple & contact shadow under floating container
+          const rip = 4 + Math.sin(time * 0.006 + obs.bobPhase) * 2.5;
+          ctx.strokeStyle = "rgba(224, 242, 254, 0.34)";
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(-obs.width / 2 - 4, -obs.height / 2 - 4, obs.width + 8, obs.height + 8);
+          ctx.strokeRect(-cw / 2 - rip, -ch / 2 - rip, cw + rip * 2, ch + rip * 2);
+          ctx.fillStyle = "rgba(2, 6, 23, 0.48)";
+          ctx.fillRect(-cw / 2 + 4, -ch / 2 + 5, cw, ch);
 
-          // 40ft Corrugated Container
-          ctx.fillStyle = obs.color || "#dc2626";
-          ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
-          ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
+          // 3D Shaded 40ft Corrugated ISO Container
+          const cGrad = ctx.createLinearGradient(-cw / 2, -ch / 2, cw / 2, ch / 2);
+          cGrad.addColorStop(0, obs.color || "#dc2626");
+          cGrad.addColorStop(0.65, obs.color || "#b91c1c");
+          cGrad.addColorStop(1, "#0f172a");
+          ctx.fillStyle = cGrad;
+          ctx.fillRect(-cw / 2, -ch / 2, cw, ch);
 
-          // Corrugation ribs
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
-          ctx.lineWidth = 1;
-          for (let cx = -obs.width / 2 + 7; cx < obs.width / 2 - 2; cx += 7) {
-            ctx.beginPath();
-            ctx.moveTo(cx, -obs.height / 2 + 2);
-            ctx.lineTo(cx, obs.height / 2 - 2);
-            ctx.stroke();
+          // Metallic corrugation ribs (light + shadow pair)
+          for (let cx = -cw / 2 + 6; cx < cw / 2 - 3; cx += 6) {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+            ctx.fillRect(cx, -ch / 2 + 2, 1.5, ch - 4);
+            ctx.fillStyle = "rgba(2, 6, 23, 0.32)";
+            ctx.fillRect(cx + 1.5, -ch / 2 + 2, 1.5, ch - 4);
           }
 
-          // Top hazard plate
-          ctx.fillStyle = "#fde047";
-          ctx.fillRect(-10, -5, 20, 10);
+          // Top specular edge & corner steel castings
+          ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
+          ctx.fillRect(-cw / 2, -ch / 2, cw, 2);
+          ctx.fillStyle = "#cbd5e1";
+          const corners = [
+            [-cw / 2, -ch / 2],
+            [cw / 2 - 4, -ch / 2],
+            [-cw / 2, ch / 2 - 4],
+            [cw / 2 - 4, ch / 2 - 4],
+          ];
+          for (const [kx, ky] of corners) ctx.fillRect(kx, ky, 4, 4);
+
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.8)";
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(-cw / 2, -ch / 2, cw, ch);
+
+          // Stenciled yellow hazard badge
+          ctx.fillStyle = "#facc15";
+          ctx.fillRect(-12, -5.5, 24, 11);
           ctx.fillStyle = "#0f172a";
           ctx.font = getGameCanvasFont(7, "black");
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText("40FT", 0, 0.5);
         } else if (obs.type === "reef") {
-          // Churning white foam ring around submerged rock
-          const foamR = obs.width * 0.62 + Math.sin(time * 0.006 + obs.bobPhase) * 3;
-          ctx.strokeStyle = "rgba(224, 242, 254, 0.5)";
-          ctx.lineWidth = 2;
+          // Shallow turquoise shoal halo & breaking surf ring
+          const foamR = obs.width * 0.64 + Math.sin(time * 0.006 + obs.bobPhase) * 3;
+          const shoal = ctx.createRadialGradient(0, 0, obs.width * 0.2, 0, 0, foamR + 8);
+          shoal.addColorStop(0, "rgba(20, 184, 166, 0.36)");
+          shoal.addColorStop(0.65, "rgba(125, 211, 252, 0.2)");
+          shoal.addColorStop(1, "rgba(14, 116, 144, 0)");
+          ctx.fillStyle = shoal;
+          ctx.beginPath();
+          ctx.arc(0, 0, foamR + 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = "rgba(224, 242, 254, 0.62)";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([8, 4]);
           ctx.beginPath();
           ctx.arc(0, 0, foamR, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.setLineDash([]);
 
-          // Multi-faceted volcanic rock
-          ctx.fillStyle = "#1e293b";
+          // Multi-faceted wet basalt sea-stack rock
+          const rockGrad = ctx.createLinearGradient(-obs.width / 2, -obs.height / 2, obs.width / 2, obs.height / 2);
+          rockGrad.addColorStop(0, "#64748b");
+          rockGrad.addColorStop(0.45, "#334155");
+          rockGrad.addColorStop(1, "#0f172a");
+          ctx.fillStyle = rockGrad;
           ctx.beginPath();
           ctx.moveTo(-obs.width / 2, 4);
           ctx.lineTo(-obs.width / 3, -obs.height / 2);
@@ -597,40 +624,66 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
           ctx.closePath();
           ctx.fill();
 
-          ctx.fillStyle = "#475569";
+          // Sunlit upper ridge facet
+          ctx.fillStyle = "rgba(203, 213, 225, 0.32)";
           ctx.beginPath();
           ctx.moveTo(-obs.width / 3, -obs.height / 2);
           ctx.lineTo(obs.width / 5, -obs.height / 2 + 4);
-          ctx.lineTo(0, 2);
+          ctx.lineTo(2, 1);
           ctx.lineTo(-obs.width / 3, 4);
           ctx.closePath();
           ctx.fill();
 
-          ctx.strokeStyle = "#94a3b8";
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.45)";
+          ctx.lineWidth = 1.4;
           ctx.stroke();
         } else if (obs.type === "gate") {
           const halfSpan = obs.width / 2;
-          // Laser Radar Beam
-          ctx.strokeStyle = obs.passed ? "rgba(74, 222, 128, 0.2)" : "rgba(74, 222, 128, 0.9)";
-          ctx.lineWidth = obs.passed ? 2 : 3.5;
-          ctx.setLineDash([7, 5]);
+          // Additive Laser Radar Corridor Beam
+          ctx.save();
+          if (!obs.passed) {
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(52, 211, 153, 0.35)";
+            ctx.lineWidth = 10;
+            ctx.beginPath();
+            ctx.moveTo(-halfSpan, 0);
+            ctx.lineTo(halfSpan, 0);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = obs.passed ? "rgba(74, 222, 128, 0.2)" : "rgba(134, 239, 172, 0.95)";
+          ctx.lineWidth = obs.passed ? 2 : 3;
+          ctx.setLineDash([8, 5]);
           ctx.beginPath();
           ctx.moveTo(-halfSpan, 0);
           ctx.lineTo(halfSpan, 0);
           ctx.stroke();
           ctx.setLineDash([]);
+          ctx.restore();
 
-          // Port & Starboard Beacons
+          // Detailed Maritime Channel Buoy Towers (Port & Starboard)
           const blink = Math.sin(time * 0.012) > 0;
           [-halfSpan, halfSpan].forEach((bx) => {
-            ctx.fillStyle = "#064e3b";
+            // Water ring
+            ctx.strokeStyle = "rgba(224, 242, 254, 0.32)";
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.arc(bx, 0, 11, 0, Math.PI * 2);
+            ctx.arc(bx, 0, 15, 0, Math.PI * 2);
+            ctx.stroke();
+            // Metallic buoy collar
+            const bGrad = ctx.createRadialGradient(bx - 3, -3, 2, bx, 0, 12);
+            bGrad.addColorStop(0, "#10b981");
+            bGrad.addColorStop(1, "#064e3b");
+            ctx.fillStyle = bGrad;
+            ctx.beginPath();
+            ctx.arc(bx, 0, 11.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = blink && !obs.passed ? "#86efac" : "#22c55e";
+            ctx.strokeStyle = "#d1fae5";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+            // Blinking beacon lens
+            ctx.fillStyle = blink && !obs.passed ? "#ffffff" : "#4ade80";
             ctx.beginPath();
-            ctx.arc(bx, 0, 6.5, 0, Math.PI * 2);
+            ctx.arc(bx, 0, 5.2, 0, Math.PI * 2);
             ctx.fill();
           });
 
@@ -638,25 +691,33 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
             ctx.fillStyle = "#dcfce7";
             ctx.font = getGameCanvasFont(10, "bold", true);
             ctx.textAlign = "center";
-            ctx.fillText("SPEED GATE", 0, -10);
+            ctx.fillText("SPEED GATE", 0, -13);
           }
         } else if (obs.type === "fuel") {
-          // Glowing Eco-Fuel Orb
-          const pulse = 1 + Math.sin(time * 0.008) * 0.12;
-          const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 22 * pulse);
+          // Metallic Cryogenic Eco-Fuel Pod with Additive Glow
+          const pulse = 1 + Math.sin(time * 0.008) * 0.14;
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 26 * pulse);
           halo.addColorStop(0, "rgba(52, 211, 153, 0.85)");
-          halo.addColorStop(1, "rgba(52, 211, 153, 0)");
+          halo.addColorStop(0.5, "rgba(16, 185, 129, 0.3)");
+          halo.addColorStop(1, "rgba(16, 185, 129, 0)");
           ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(0, 0, 22 * pulse, 0, Math.PI * 2);
+          ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
 
-          ctx.fillStyle = "#10b981";
+          const podGrad = ctx.createRadialGradient(-4, -4, 2, 0, 0, 14);
+          podGrad.addColorStop(0, "#a7f3d0");
+          podGrad.addColorStop(0.5, "#10b981");
+          podGrad.addColorStop(1, "#064e3b");
+          ctx.fillStyle = podGrad;
           ctx.beginPath();
-          ctx.arc(0, 0, 13, 0, Math.PI * 2);
+          ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = "#ecfdf5";
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.8;
           ctx.stroke();
 
           // Bolt glyph
@@ -693,82 +754,44 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
         ctx.restore();
       }
 
-      // 5. Render HD Hyundai Samho VLCC Vessel
+      // 5. Render High-Detail HD Hyundai Samho Eco-LNG Carrier
       const blinkShip = s.invulnTimer > 0 && Math.floor(time / 80) % 2 === 0;
       if (!blinkShip) {
         ctx.save();
         ctx.translate(s.shipX, s.shipY);
         ctx.rotate(s.shipAngle);
 
-        // Kelvin Bow Wave V-lines
-        ctx.strokeStyle = "rgba(224, 242, 254, 0.55)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(0, -38);
-        ctx.lineTo(-26, 20);
-        ctx.moveTo(0, -38);
-        ctx.lineTo(26, 20);
-        ctx.stroke();
+        drawDetailedShipTopDown(ctx, {
+          length: 84,
+          beam: 36,
+          type: "lng",
+          hullColor: "#0c1f3a",
+          deckColor: "#0e3a5d",
+          time: time * 0.001,
+          speedRatio: Math.min(1, s.speed / 28),
+          shieldGlow: s.isBoosting,
+        });
 
-        // Hull shadow
-        ctx.fillStyle = "rgba(2, 6, 23, 0.4)";
-        ctx.beginPath();
-        ctx.moveTo(4, -36);
-        ctx.lineTo(20, -14);
-        ctx.lineTo(20, 32);
-        ctx.lineTo(-12, 32);
-        ctx.lineTo(-12, -14);
-        ctx.closePath();
-        ctx.fill();
-
-        // Outer Steel Hull
-        ctx.fillStyle = "#0f172a";
-        ctx.beginPath();
-        ctx.moveTo(0, -40);
-        ctx.quadraticCurveTo(17, -26, 17, -8);
-        ctx.lineTo(17, 29);
-        ctx.lineTo(11, 34);
-        ctx.lineTo(-11, 34);
-        ctx.lineTo(-17, 29);
-        ctx.lineTo(-17, -8);
-        ctx.quadraticCurveTo(-17, -26, 0, -40);
-        ctx.closePath();
-        ctx.fill();
-
-        // Red anti-fouling bow waterline rim
-        ctx.strokeStyle = s.isBoosting ? "#38bdf8" : "#e11d48";
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-
-        // Main Deck Plating
-        ctx.fillStyle = "#0369a1";
-        ctx.fillRect(-13, -18, 26, 44);
-
-        // LNG Membrane Domes / Container Cargo Bays
-        ctx.fillStyle = "#f97316";
-        ctx.fillRect(-10, -15, 20, 9);
-        ctx.fillStyle = "#0284c7";
-        ctx.fillRect(-10, -3, 20, 9);
-        ctx.fillStyle = "#10b981";
-        ctx.fillRect(-10, 9, 20, 9);
-
-        // Aft White Superstructure Bridge
-        ctx.fillStyle = "#f8fafc";
-        ctx.fillRect(-12, 20, 24, 9);
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(-9, 22, 18, 3);
-
-        // Turbo Bow Energy Shield
+        // Turbo Bow Hydro-Shield Arc
         if (s.isBoosting) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
           ctx.strokeStyle = "rgba(56, 189, 248, 0.9)";
-          ctx.lineWidth = 3;
+          ctx.lineWidth = 3.5;
           ctx.beginPath();
-          ctx.arc(0, -12, 34, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.arc(0, -12, 37, Math.PI * 1.15, Math.PI * 1.85);
           ctx.stroke();
+          ctx.strokeStyle = "rgba(186, 230, 253, 0.45)";
+          ctx.lineWidth = 8;
+          ctx.stroke();
+          ctx.restore();
         }
 
         ctx.restore();
       }
+
+      // Subtle maritime edge vignette
+      drawAtmosphericOverlay(ctx, w, h, { vignette: phase === 2 ? 0.36 : 0.22 });
 
       // World & Screen FX
       fx.renderWorldFX(ctx);
@@ -859,42 +882,43 @@ export default function OceanRunnerGame({ onFinish }: OceanRunnerGameProps) {
 
         {/* READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-3 text-sky-400 shadow-lg">
-              <Compass className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              실해역 시운전 항해
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              장애물을 피해 녹색 레이더 게이트를 통과하며 최대한 멀리 항해하세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="voyager" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-sky-400 mb-0.5">←/→ · A/D · 드래그</div>
-                <div className="text-xs font-bold text-white">좌우 조타</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">암초·컨테이너 회피</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-amber-400 mb-0.5">아슬아슬 통과</div>
-                <div className="text-xs font-bold text-white">니어미스 보너스</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">가깝게 스치면 가점+충전</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-cyan-400 mb-0.5">Spacebar</div>
-                <div className="text-xs font-bold text-white">에코 터보 실드</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">컨테이너 정면 격파 가능</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="voyager"
+                title="실해역 시운전 항해"
+                subtitle="장애물을 피해 녹색 레이더 게이트를 통과하며 최대한 멀리 항해하세요."
+                icon={<Compass className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              시운전 출항
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-sky-400 mb-0.5">←/→ · A/D · 드래그</div>
+                  <div className="text-xs font-bold text-white">좌우 조타</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">암초·컨테이너 회피</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-amber-400 mb-0.5">아슬아슬 통과</div>
+                  <div className="text-xs font-bold text-white">니어미스 보너스</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">가깝게 스치면 가점+충전</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-cyan-400 mb-0.5">Spacebar</div>
+                  <div className="text-xs font-bold text-white">에코 터보 실드</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">컨테이너 정면 격파 가능</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                시운전 출항
+              </button>
+            </div>
           </div>
         )}
 

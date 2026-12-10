@@ -79,17 +79,17 @@ export default function Login() {
   };
   return (
     <div className="fixed inset-0 bg-[#0A2540] z-[200] flex items-center justify-center overflow-hidden">
-      {/* Scenic Shipyard Harbor Backdrop */}
+      {/* HD Hyundai Samho Yeongam Shipyard Backdrop */}
       {!bgFailed && (
         <img
           src={WORKSPACE_ART.shipyardPanorama}
-          alt="HD현대삼호 조선소와 영암만 항만 전경"
+          alt="HD현대삼호 영암 삼호조선소 야드 전경"
           referrerPolicy="no-referrer"
           onError={() => setBgFailed(true)}
-          className="absolute inset-0 w-full h-full object-cover object-center scale-105"
+          className="absolute inset-0 w-full h-full object-cover object-center scale-[1.02]"
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-br from-[#071D3B]/72 via-[#0B2D59]/52 to-[#071D3B]/76 backdrop-blur-[2px]" />
+      <div className="absolute inset-0 bg-gradient-to-br from-[#071D3B]/56 via-[#0B2D59]/36 to-[#071D3B]/62 backdrop-blur-[1px]" />
 
       <div className="relative z-10 bg-white/95 backdrop-blur-xl p-8 md:p-10 rounded-[30px] shadow-[0_24px_64px_rgba(7,29,59,0.34)] border border-white/80 w-full max-w-[420px] mx-4 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
         <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-[#002C6C] via-[#007AFF] to-[#0D9488]" />

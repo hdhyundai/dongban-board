@@ -431,14 +431,83 @@ export function normalizeSentenceDates(str: string | undefined | null): string {
     .join('\n');
 }
 
-function formatSentenceText(str: string | undefined | null): string {
-  return normalizeSentenceDates(cleanReportText(str));
+const POLITE_ENDING_RULES: Array<[RegExp, string]> = [
+  [/드리겠습니다(?=$|[.\s,;)!?])/g, '할 예정임'],
+  [/하겠습니다(?=$|[.\s,;)!?])/g, '할 예정임'],
+  [/요청드립니다(?=$|[.\s,;)!?])/g, '요청함'],
+  [/부탁드립니다(?=$|[.\s,;)!?])/g, '요청함'],
+  [/바랍니다(?=$|[.\s,;)!?])/g, '요망'],
+  [/예정입니다(?=$|[.\s,;)!?])/g, '예정임'],
+  [/계획입니다(?=$|[.\s,;)!?])/g, '계획임'],
+  [/필요합니다(?=$|[.\s,;)!?])/g, '필요함'],
+  [/가능합니다(?=$|[.\s,;)!?])/g, '가능함'],
+  [/중요합니다(?=$|[.\s,;)!?])/g, '중요함'],
+  [/아닙니다(?=$|[.\s,;)!?])/g, '아님'],
+  [/어렵습니다(?=$|[.\s,;)!?])/g, '어려움'],
+  [/쉽습니다(?=$|[.\s,;)!?])/g, '쉬움'],
+  [/아쉽습니다(?=$|[.\s,;)!?])/g, '아쉬움'],
+  [/다릅니다(?=$|[.\s,;)!?])/g, '다름'],
+  [/빠릅니다(?=$|[.\s,;)!?])/g, '빠름'],
+  [/보입니다(?=$|[.\s,;)!?])/g, '보임'],
+  [/쓰입니다(?=$|[.\s,;)!?])/g, '쓰임'],
+  [/놓입니다(?=$|[.\s,;)!?])/g, '놓임'],
+  [/하였습니다(?=$|[.\s,;)!?])/g, '함'],
+  [/했습니다(?=$|[.\s,;)!?])/g, '함'],
+  [/되었습니다(?=$|[.\s,;)!?])/g, '됨'],
+  [/됐습니다(?=$|[.\s,;)!?])/g, '됨'],
+  [/있습니다(?=$|[.\s,;)!?])/g, '있음'],
+  [/없습니다(?=$|[.\s,;)!?])/g, '없음'],
+  [/합니다(?=$|[.\s,;)!?])/g, '함'],
+  [/됩니다(?=$|[.\s,;)!?])/g, '됨'],
+  [/집니다(?=$|[.\s,;)!?])/g, '짐'],
+  [/납니다(?=$|[.\s,;)!?])/g, '남'],
+  [/옵니다(?=$|[.\s,;)!?])/g, '옴'],
+  [/갑니다(?=$|[.\s,;)!?])/g, '감'],
+  [/봅니다(?=$|[.\s,;)!?])/g, '봄'],
+  [/줍니다(?=$|[.\s,;)!?])/g, '줌'],
+  [/입니다(?=$|[.\s,;)!?])/g, '임'],
+  [/습니다(?=$|[.\s,;)!?])/g, '음'],
+];
+
+/**
+ * Ensures executive report text uses concise Korean 음/슴/함체 rather than polite ~습니다/~입니다 endings.
+ */
+export function enforceReportConciseStyle(str: string | undefined | null): string {
+  const cleaned = cleanReportText(str);
+  if (!cleaned) return '';
+  let result = cleaned;
+  for (const [pattern, replacement] of POLITE_ENDING_RULES) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
 }
+
+function formatSentenceText(str: string | undefined | null): string {
+  return enforceReportConciseStyle(normalizeSentenceDates(cleanReportText(str)));
+}
+
+const BULLET_LINE_RE = /^([-·•▪‣*])\s+(.*)$/;
 
 function renderMultilineHtml(str: string | undefined | null): string {
   const cleaned = cleanReportText(str);
   if (!cleaned) return '';
-  return escapeHtml(cleaned).replace(/\n/g, '<br />');
+  const lines = cleaned.split('\n').filter((line) => line.trim() !== '');
+  if (lines.length === 0) return '';
+  if (lines.length === 1 && !BULLET_LINE_RE.test(lines[0])) {
+    return escapeHtml(lines[0]);
+  }
+  return lines
+    .map((line, idx) => {
+      const marginTop = idx === 0 ? '0' : '3px';
+      const bulletMatch = BULLET_LINE_RE.exec(line);
+      if (bulletMatch) {
+        const marker = bulletMatch[1] === '*' ? '-' : bulletMatch[1];
+        const body = bulletMatch[2];
+        return `<div style="margin: ${marginTop} 0 0 0; padding-left: 12px; text-indent: -12px; line-height: 1.55;">${escapeHtml(marker)} ${escapeHtml(body)}</div>`;
+      }
+      return `<div style="margin: ${marginTop} 0 0 0; line-height: 1.55;">${escapeHtml(line)}</div>`;
+    })
+    .join('');
 }
 
 const TEAM_COLOR_BY_NAME: Record<string, string> = {
@@ -569,6 +638,126 @@ function renderOwnerCellHtml(
   return `<div style="font-size: 12px; font-weight: 600; color: #0f172a; line-height: 1.4; word-break: keep-all; overflow-wrap: break-word;">${escapeHtml(cleanPerson || '-')}</div>`;
 }
 
+function extractComparisonTokens(text: string): string[] {
+  const cleaned = String(text || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/[-·•▪‣*.,:/~()]/g, ' ')
+    .replace(
+      /(?:금일|금주|익일|차주|기준|동반성장부|등록|업무|일정|진행완료|진행예정|진행|예정임|예정|완료임|완료|추진함|추진|상태임|모두|관련|총\s*\d+건|\d+건)/g,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  if (!cleaned) return [];
+  return Array.from(
+    new Set(
+      cleaned
+        .split(' ')
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2)
+    )
+  );
+}
+
+function isNearDuplicateLine(a: string, b: string): boolean {
+  const normA = a
+    .replace(/^[-·•▪‣*]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const normB = b
+    .replace(/^[-·•▪‣*]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  if (normA.length >= 10 && (normA.includes(normB) || normB.includes(normA))) {
+    return true;
+  }
+
+  const tokensA = extractComparisonTokens(a);
+  const tokensB = extractComparisonTokens(b);
+  if (tokensA.length < 2 || tokensB.length < 2) return false;
+
+  const setB = new Set(tokensB);
+  let overlap = 0;
+  for (const tok of tokensA) {
+    if (setB.has(tok)) overlap++;
+  }
+  const minLen = Math.min(tokensA.length, tokensB.length);
+  return minLen > 0 && overlap / minLen >= 0.65;
+}
+
+/**
+ * Prevents duplication between Section 1's executiveSummary and keyHighlights.
+ * - If executiveSummary has multiple bullet lines alongside keyHighlights, keeps only the
+ *   overarching overview line in executiveSummary and merges distinct details into highlights.
+ * - Removes any highlight line that duplicates another highlight or repeats executiveSummary.
+ */
+export function dedupeExecutiveSection(
+  executiveSummary: string,
+  keyHighlights: string[]
+): { executiveSummary: string; keyHighlights: string[] } {
+  const rawSummaryLines = String(executiveSummary || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const rawHighlights = (Array.isArray(keyHighlights) ? keyHighlights : [])
+    .map((h) => String(h || '').replace(/^[-·•▪‣*]\s+/, '').trim())
+    .filter(Boolean);
+
+  let summaryLines = [...rawSummaryLines];
+  let candidateHighlights = [...rawHighlights];
+
+  // When both summary (multi-line) and highlights exist, keep the first summary line as the
+  // crisp overarching statement and filter out any redundant extra summary lines that repeat highlights.
+  if (summaryLines.length > 1 && candidateHighlights.length > 0) {
+    const keptSummary: string[] = [];
+    for (let i = 0; i < summaryLines.length; i++) {
+      const line = summaryLines[i];
+      const cleanedLine = line.replace(/^[-·•▪‣*]\s+/, '').trim();
+      const overlapsHighlight = candidateHighlights.some((h) =>
+        isNearDuplicateLine(cleanedLine, h)
+      );
+      if (i === 0 && !overlapsHighlight) {
+        keptSummary.push(cleanedLine);
+      } else if (!overlapsHighlight) {
+        // Move extra distinct summary bullet into highlights to keep a single unified list
+        candidateHighlights.unshift(cleanedLine);
+      }
+    }
+    summaryLines = keptSummary.length > 0 ? keptSummary : [summaryLines[0].replace(/^[-·•▪‣*]\s+/, '').trim()];
+  } else if (summaryLines.length === 1 && candidateHighlights.length > 0) {
+    // Strip leading dash from a 1-line overarching summary so it reads cleanly above bullets
+    summaryLines = [summaryLines[0].replace(/^[-·•▪‣*]\s+/, '').trim()];
+  }
+
+  const finalSummary = summaryLines.join('\n').trim();
+
+  // Deduplicate highlights against each other AND against the summary line(s)
+  const uniqueHighlights: string[] = [];
+  for (const h of candidateHighlights) {
+    const cleanH = h.replace(/^[-·•▪‣*]\s+/, '').trim();
+    if (!cleanH) continue;
+    const dupWithSummary = summaryLines.some((s) => isNearDuplicateLine(s, cleanH));
+    if (dupWithSummary) continue;
+    const dupWithPrev = uniqueHighlights.some((prev) => isNearDuplicateLine(prev, cleanH));
+    if (dupWithPrev) continue;
+    uniqueHighlights.push(cleanH);
+  }
+
+  return {
+    executiveSummary: finalSummary,
+    keyHighlights: uniqueHighlights,
+  };
+}
+
+
 function toShortSlashDate(raw: string | undefined | null): string {
   const clean = cleanReportText(raw).replace(/[-.]/g, '/');
   if (!clean) return '';
@@ -602,11 +791,16 @@ function formatTaskSchedule(task: ReportTaskItem): string {
   return [datePart, timePart].filter(Boolean).join(' ');
 }
 
-function renderTaskRows(tasks: ReportTaskItem[], emptyMessage: string): string {
+function renderTaskRows(
+  tasks: ReportTaskItem[],
+  emptyMessage: string,
+  showStatusBadge = false
+): string {
+  const colSpan = showStatusBadge ? 5 : 4;
   if (tasks.length === 0) {
     return `
       <tr>
-        <td colspan="4" style="padding: 20px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">${escapeHtml(emptyMessage)}</td>
+        <td colspan="${colSpan}" style="padding: 18px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">${escapeHtml(emptyMessage)}</td>
       </tr>
     `;
   }
@@ -634,8 +828,22 @@ function renderTaskRows(tasks: ReportTaskItem[], emptyMessage: string): string {
         ? `<span style="display: inline-block; margin-right: 5px; padding: 1px 6px; font-size: 10px; font-weight: 700; color: #b45309; background-color: #fef3c7; border: 1px solid #fcd34d; border-radius: 3px; vertical-align: middle; white-space: nowrap;">핵심</span>`
         : '';
 
+      const isCompleted = task.status === 'completed';
+      const statusBadgeCell = showStatusBadge
+        ? `<td style="padding: 10px 6px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;"><span style="display: inline-block; padding: 2px 7px; font-size: 11px; font-weight: 700; color: ${
+            isCompleted ? '#15803d' : '#1d4ed8'
+          }; background-color: ${
+            isCompleted ? '#dcfce7' : '#dbeafe'
+          }; border: 1px solid ${
+            isCompleted ? '#86efac' : '#93c5fd'
+          }; border-radius: 3px; white-space: nowrap;">${
+            isCompleted ? '진행완료' : '진행예정'
+          }</span></td>`
+        : '';
+
       return `
         <tr style="background-color: ${bg};">
+          ${statusBadgeCell}
           <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId)}</td>
           <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${escapeHtml(titleText)}</td>
           <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText)}</td>
@@ -651,21 +859,76 @@ export function buildExecutiveReportHtml(
   options: { includeCta?: boolean; forPrint?: boolean } = {}
 ): string {
   const { includeCta = false, forPrint = false } = options;
+  const isWeekly = draft.reportType === 'weekly';
   const fontBase =
     "'HD Medium', 'HDMedium', 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif";
   const fontBold =
     "'HD Bold', 'HDBold', 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif";
 
-  const reportBadge =
-    draft.reportType === 'weekly' ? '주간 업무 보고서' : '일일 업무 보고서';
+  // Distinct visual identity & terminology per report type (Daily vs Weekly)
+  const themeAccent = isWeekly ? '#0A2540' : '#0369A1';
+  const themeSubAccent = isWeekly ? '#008C45' : '#0284C7';
+  const tableHeaderBg = isWeekly ? '#0A2540' : '#0C4A6E';
+  const subHeaderBg = isWeekly ? '#334155' : '#1E3A5F';
+  const upcomingHeaderBg = isWeekly ? '#065F46' : '#1E293B';
+
+  const reportBadge = isWeekly ? '주간 업무 보고서' : '일일 업무 보고서';
+  const periodMetaLabel = isWeekly ? '대상 기간' : '기준 일자';
+  const kpiLabels = isWeekly
+    ? {
+        total: '금주 전체 업무',
+        completed: '금주 진행완료',
+        planned: '금주 진행예정',
+        rate: '주간 완료율 / 핵심',
+      }
+    : {
+        total: '금일 전체 업무',
+        completed: '금일 진행완료',
+        planned: '금일 진행예정',
+        rate: '금일 완료율 / 핵심',
+      };
+
+  // Unified main task list (completed first, then planned) — eliminates empty redundant tables
+  const allPeriodTasks: ReportTaskItem[] = [
+    ...draft.completedTasks.map((t) => ({ ...t, status: 'completed' as const })),
+    ...draft.inProgressTasks.map((t) => ({ ...t, status: 'todo' as const })),
+  ];
+
+  const sectionLabels = isWeekly
+    ? {
+        summary: '1. 금주 종합 요약 (Weekly Summary)',
+        tasks: `2. 금주 업무 추진 현황 (${allPeriodTasks.length}건)`,
+        tasksColDetail: '주요 실적 및 추진 내용',
+        tasksColTime: '기간 / 장소',
+        tasksEmpty: '금주 등록된 업무 없음',
+        upcoming: `차주 주요 일정 및 추진 계획 (${draft.upcomingTasks.length}건)`,
+        upcomingColDetail: '차주 추진 내용',
+        upcomingColTime: '차주 예정 일시',
+        upcomingEmpty: '등록된 차주 주요 일정 없음',
+        followUp: `주요 이슈 및 협조 요청 (${draft.followUps.length}건)`,
+        followUpColItem: '이슈 / 안건',
+        followUpColAction: '대응 방안 및 협조 요청',
+        closing: '[주간 종합 의견]',
+      }
+    : {
+        summary: '1. 금일 핵심 요약 (Daily Summary)',
+        tasks: `2. 금일 업무 현황 (${allPeriodTasks.length}건)`,
+        tasksColDetail: '주요 추진 내용',
+        tasksColTime: '시간 / 장소',
+        tasksEmpty: '금일 등록된 업무 없음',
+        upcoming: `익일 주요 일정 (${draft.upcomingTasks.length}건)`,
+        upcomingColDetail: '익일 추진 내용',
+        upcomingColTime: '예정 일시',
+        upcomingEmpty: '등록된 익일 주요 일정 없음',
+        followUp: `특이사항 및 협조 요청 (${draft.followUps.length}건)`,
+        followUpColItem: '특이사항 / 안건',
+        followUpColAction: '조치 및 협조 사항',
+        closing: '[금일 종합 의견]',
+      };
 
   // Build assignee -> teamName lookup map from all tasks in this report
   const ownerToTeamMap = new Map<string, string>();
-  for (const task of [
-    ...draft.completedTasks,
-    ...draft.inProgressTasks,
-    ...draft.upcomingTasks,
-  ]) {
+  for (const task of [...allPeriodTasks, ...draft.upcomingTasks]) {
     const cleanAssignee = String(task.assignee || '').trim();
     const cleanTeam = String(task.teamName || '').trim();
     if (cleanAssignee && cleanAssignee !== '-' && cleanTeam) {
@@ -676,99 +939,135 @@ export function buildExecutiveReportHtml(
   const formattedReportTitle = formatSentenceText(draft.reportTitle);
   const formattedPeriodLabel = formatPureDateString(draft.periodLabel);
   const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
-  const formattedExecutiveSummary = formatSentenceText(draft.executiveSummary);
-  const formattedHighlights = draft.keyHighlights
-    .map((h) => formatSentenceText(h))
+  const rawExecutiveSummary = formatSentenceText(draft.executiveSummary);
+  const rawHighlights = draft.keyHighlights
+    .map((h) => formatSentenceText(h).replace(/^[-·•▪‣*]\s+/, ''))
     .filter(Boolean);
-  const formattedCompletedOverview = formatSentenceText(draft.completedOverview);
-  const formattedInProgressOverview = formatSentenceText(draft.inProgressOverview);
-  const formattedClosingNote = formatSentenceText(draft.closingNote);
+  const {
+    executiveSummary: formattedExecutiveSummary,
+    keyHighlights: formattedHighlights,
+  } = dedupeExecutiveSection(rawExecutiveSummary, rawHighlights);
+
+  const rawClosingNote = formatSentenceText(draft.closingNote);
+  const formattedClosingNote =
+    rawClosingNote && !isNearDuplicateLine(rawClosingNote, formattedExecutiveSummary)
+      ? rawClosingNote
+      : '';
 
   const highlightsHtml =
     formattedHighlights.length > 0
-      ? `<ul style="margin: 10px 0 0 0; padding-left: 18px; color: #1e293b; font-size: 13px; line-height: 1.75; word-break: keep-all; overflow-wrap: break-word;">${formattedHighlights
+      ? `<div style="${
+          formattedExecutiveSummary
+            ? 'margin-top: 10px; padding-top: 10px; border-top: 1px dashed #cbd5e1;'
+            : ''
+        } color: #1e293b; font-size: 13px; line-height: 1.68; word-break: keep-all; overflow-wrap: break-word;">${formattedHighlights
           .map(
-            (h) =>
-              `<li style="margin-bottom: 4px; word-break: keep-all;">${renderMultilineHtml(h)}</li>`
+            (h, idx) =>
+              `<div style="padding-left: 14px; text-indent: -14px;${
+                idx > 0 ? ' margin-top: 4px;' : ''
+              } word-break: keep-all;"><span style="color: ${themeAccent}; font-weight: 700;">▪</span>&nbsp;${escapeHtml(h)}</div>`
           )
-          .join('')}</ul>`
+          .join('')}</div>`
       : '';
 
-  const teamRowsHtml =
-    draft.teamSummaries.length > 0
-      ? draft.teamSummaries
-          .map(
-            (ts, idx) => `
-          <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; font-weight: 700; color: ${getTeamColor(undefined, ts.team)}; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; white-space: nowrap;">${escapeHtml(cleanReportText(ts.team))}</td>
-            <td style="padding: 10px 10px; text-align: center; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; width: 18%; font-variant-numeric: tabular-nums; white-space: nowrap;">진행완료 <strong style="color: #047857;">${ts.completedCount}</strong> <span style="color: #94a3b8;">/</span> 진행예정 <strong style="color: #1d4ed8;">${ts.inProgressCount}</strong></td>
-            <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(ts.summary))}</td>
-          </tr>
-        `
-          )
-          .join('')
+  // Compact team breakdown bar for Weekly reports (no repetitive full-text table!)
+  const weeklyTeamBarHtml =
+    isWeekly && draft.teamSummaries.length > 0
+      ? `<div style="margin-top: -14px; margin-bottom: 22px; padding: 9px 14px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-top: none; font-size: 12px; color: #334155; text-align: left; line-height: 1.7; word-break: keep-all;">
+          <strong style="color: #0a2540; margin-right: 10px;">파트별 분포</strong>${draft.teamSummaries
+            .map(
+              (ts) =>
+                `<span style="display: inline-block; margin-right: 12px; white-space: nowrap;"><strong style="color: ${getTeamColor(
+                  undefined,
+                  ts.team
+                )};">${escapeHtml(cleanReportText(ts.team))}</strong> <span style="color: #475569; font-variant-numeric: tabular-nums;">완료 ${
+                  ts.completedCount
+                } · 예정 ${ts.inProgressCount}</span></span>`
+            )
+            .join('')}
+        </div>`
       : '';
 
-  const followUpRowsHtml =
-    draft.followUps.length > 0
-      ? draft.followUps
-          .map((fu, idx) => {
-            const pColor =
-              fu.priority === '높음'
-                ? '#b91c1c'
-                : fu.priority === '보통'
-                  ? '#b45309'
-                  : '#475569';
-            const pBg =
-              fu.priority === '높음'
-                ? '#fee2e2'
-                : fu.priority === '보통'
-                  ? '#fef3c7'
-                  : '#f1f5f9';
-            const owner = parseOwnerDisplay(fu.owner, undefined, ownerToTeamMap);
-            return `
-              <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 10%; white-space: nowrap;"><span style="display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 700; color: ${pColor}; background-color: ${pBg}; border-radius: 3px; white-space: nowrap;">${escapeHtml(fu.priority)}</span></td>
-                <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person)}</td>
-                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; width: 27%; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.item))}</td>
-                <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.action))}</td>
-              </tr>
-            `;
-          })
-          .join('')
-      : `
-        <tr>
-          <td colspan="4" style="padding: 18px 16px; text-align: center; vertical-align: middle; color: #64748b; font-size: 12.5px; border: 1px solid #cbd5e1; background-color: #f8fafc; word-break: keep-all;">특이 리스크 또는 긴급 협조 요청 사항 없음 (정상 추진 중)</td>
-        </tr>
-      `;
+  // Dynamic section numbering: 1. 요약 -> 2. 금일/금주 업무 현황 -> 3. 익일/차주 일정 (if applicable) -> 4. 특이사항/이슈 (only if non-empty)
+  let nextSectionNum = 3;
+  const showUpcomingSection = isWeekly || draft.upcomingTasks.length > 0;
+  const upcomingSectionNum = showUpcomingSection ? nextSectionNum++ : 0;
+  const showFollowUpSection = draft.followUps.length > 0;
+  const followUpSectionNum = showFollowUpSection ? nextSectionNum++ : 0;
 
-  const upcomingSectionHtml =
-    draft.upcomingTasks.length > 0
-      ? `
-        <div style="margin-top: 24px;">
-          <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 10px; word-break: keep-all;">
-            ${draft.teamSummaries.length > 0 ? '6' : '5'}. 예정 및 익일 주요 일정 (${draft.upcomingTasks.length}건)
+  const upcomingSectionHtml = showUpcomingSection
+    ? `
+        <div style="margin-bottom: 22px;">
+          <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: ${themeAccent}; padding-bottom: 6px; border-bottom: 2px solid ${themeAccent}; margin-bottom: 10px; word-break: keep-all;">
+            ${upcomingSectionNum}. ${escapeHtml(sectionLabels.upcoming)}
           </div>
           <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
             <thead>
-              <tr style="background-color: #1e293b; color: #ffffff;">
-                <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #1e293b; white-space: nowrap;">담당</th>
-                <th style="width: 26%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #1e293b; white-space: nowrap;">업무명</th>
-                <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #1e293b; white-space: nowrap;">주요 추진 내용</th>
-                <th style="width: 17%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #1e293b; white-space: nowrap;">예정 일시</th>
+              <tr style="background-color: ${upcomingHeaderBg}; color: #ffffff;">
+                <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${upcomingHeaderBg}; white-space: nowrap;">담당</th>
+                <th style="width: 26%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${upcomingHeaderBg}; white-space: nowrap;">업무명</th>
+                <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${upcomingHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.upcomingColDetail)}</th>
+                <th style="width: 17%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${upcomingHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.upcomingColTime)}</th>
               </tr>
             </thead>
             <tbody>
-              ${renderTaskRows(draft.upcomingTasks, '등록된 예정 일정이 없습니다.')}
+              ${renderTaskRows(draft.upcomingTasks, sectionLabels.upcomingEmpty, false)}
             </tbody>
           </table>
         </div>
       `
-      : '';
+    : '';
+
+  const followUpSectionHtml = showFollowUpSection
+    ? `
+        <div style="margin-bottom: 20px;">
+          <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: ${themeAccent}; padding-bottom: 6px; border-bottom: 2px solid ${themeAccent}; margin-bottom: 10px; word-break: keep-all;">
+            ${followUpSectionNum}. ${escapeHtml(sectionLabels.followUp)}
+          </div>
+          <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+            <thead>
+              <tr style="background-color: ${subHeaderBg}; color: #ffffff;">
+                <th style="width: 10%; padding: 9px 6px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${subHeaderBg}; white-space: nowrap;">중요도</th>
+                <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${subHeaderBg}; white-space: nowrap;">담당</th>
+                <th style="width: 27%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${subHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.followUpColItem)}</th>
+                <th style="width: 47%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${subHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.followUpColAction)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${draft.followUps
+                .map((fu, idx) => {
+                  const pColor =
+                    fu.priority === '높음'
+                      ? '#b91c1c'
+                      : fu.priority === '보통'
+                        ? '#b45309'
+                        : '#475569';
+                  const pBg =
+                    fu.priority === '높음'
+                      ? '#fee2e2'
+                      : fu.priority === '보통'
+                        ? '#fef3c7'
+                        : '#f1f5f9';
+                  const owner = parseOwnerDisplay(fu.owner, undefined, ownerToTeamMap);
+                  return `
+                    <tr style="background-color: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+                      <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 10%; white-space: nowrap;"><span style="display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 700; color: ${pColor}; background-color: ${pBg}; border-radius: 3px; white-space: nowrap;">${escapeHtml(fu.priority)}</span></td>
+                      <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; width: 16%; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person)}</td>
+                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; font-weight: 700; color: #0f172a; border: 1px solid #cbd5e1; width: 27%; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.item))}</td>
+                      <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; border: 1px solid #cbd5e1; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formatSentenceText(fu.action))}</td>
+                    </tr>
+                  `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+    : '';
 
   const ctaHtml = includeCta
     ? `
-      <div style="margin-top: 28px; text-align: center;">
+      <div style="margin-top: 26px; text-align: center;">
         <a href="https://dongban-board.onrender.com" style="display: inline-block; padding: 12px 26px; background-color: #008C45; color: #ffffff; text-decoration: none; font-family: ${fontBold}; font-weight: 700; border-radius: 6px; font-size: 14px; word-break: keep-all;">
           동반성장부 통합 업무 워크스페이스 바로 가기
         </a>
@@ -778,195 +1077,144 @@ export function buildExecutiveReportHtml(
 
   const containerStyle = forPrint
     ? `max-width: 100%; margin: 0; padding: 24px 28px; background-color: #ffffff; font-family: ${fontBase}; color: #0f172a; word-break: keep-all; overflow-wrap: break-word;`
-    : `max-width: 880px; margin: 0 auto; padding: 36px 36px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
+    : `max-width: 880px; margin: 0 auto; padding: 34px 36px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
 
   const authorShort = String(draft.authorName || '').trim();
 
+  // Distinct header approval/badge block: Weekly has formal 3-tier approval box (담당/과장/부서장); Daily has streamlined 2-tier check box (작성/확인)
+  const approvalBoxHtml = isWeekly
+    ? `
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; text-align: center;">
+        <tr style="background-color: #f1f5f9; color: #334155;">
+          <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">담 당</th>
+          <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">과 장</th>
+          <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">부서장</th>
+        </tr>
+        <tr>
+          <td style="border: 1px solid #94a3b8; height: 44px; padding: 4px; color: #475569; font-size: 11px; font-weight: 600; text-align: center; vertical-align: middle; word-break: keep-all;">${escapeHtml(authorShort)}</td>
+          <td style="border: 1px solid #94a3b8; height: 44px; text-align: center; vertical-align: middle;"></td>
+          <td style="border: 1px solid #94a3b8; height: 44px; text-align: center; vertical-align: middle;"></td>
+        </tr>
+      </table>
+    `
+    : `
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; text-align: center;">
+        <tr style="background-color: #f0f9ff; color: #0c4a6e;">
+          <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 50%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">작 성</th>
+          <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 50%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">확 인</th>
+        </tr>
+        <tr>
+          <td style="border: 1px solid #94a3b8; height: 40px; padding: 4px; color: #334155; font-size: 11px; font-weight: 600; text-align: center; vertical-align: middle; word-break: keep-all;">${escapeHtml(authorShort)}</td>
+          <td style="border: 1px solid #94a3b8; height: 40px; text-align: center; vertical-align: middle;"></td>
+        </tr>
+      </table>
+    `;
+
   const bodyHtml = `
     <div style="${containerStyle}">
-      <!-- Top Institutional Accent Bar -->
-      <div style="height: 5px; background-color: #0a2540; margin-bottom: 22px; border-radius: 2px;"></div>
+      <!-- Top Institutional Accent Bar (Distinct for Weekly vs Daily) -->
+      <div style="height: 5px; background: linear-gradient(90deg, ${themeAccent} 0%, ${themeSubAccent} 100%); margin-bottom: 20px; border-radius: 2px;"></div>
 
       <!-- Formal Header + Approval Box -->
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 18px;">
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         <tr>
           <td style="vertical-align: middle; text-align: left; padding-right: 18px; word-break: keep-all;">
-            <div style="font-family: ${fontBold}; font-size: 11px; font-weight: 700; color: #0284c7; letter-spacing: 0.8px; margin-bottom: 5px;">
-              HD HYUNDAI SAMHO · ${escapeHtml(draft.departmentName)}
+            <div style="font-family: ${fontBold}; font-size: 11px; font-weight: 700; color: ${themeSubAccent}; letter-spacing: 0.8px; margin-bottom: 5px;">
+              HD HYUNDAI SAMHO · ${escapeHtml(draft.departmentName)} &nbsp;|&nbsp; ${isWeekly ? 'WEEKLY REPORT' : 'DAILY BRIEF'}
             </div>
             <h1 style="font-family: ${fontBold}; font-size: 21px; font-weight: 800; color: #0a2540; margin: 0 0 7px 0; line-height: 1.35; letter-spacing: -0.4px; word-break: keep-all;">${escapeHtml(formattedReportTitle)}</h1>
             <div style="font-size: 12.5px; color: #475569; line-height: 1.5; word-break: keep-all;">
-              ${escapeHtml(reportBadge)} &nbsp;|&nbsp; 대상 기간: <strong style="color: #0f172a; font-variant-numeric: tabular-nums;">${escapeHtml(formattedPeriodLabel)}</strong>
+              <span style="display: inline-block; padding: 1px 7px; border-radius: 3px; background-color: ${isWeekly ? '#e0f2fe' : '#f0f9ff'}; color: ${themeAccent}; font-weight: 700; font-size: 11.5px; margin-right: 6px;">${escapeHtml(reportBadge)}</span>
+              ${escapeHtml(periodMetaLabel)}: <strong style="color: #0f172a; font-variant-numeric: tabular-nums;">${escapeHtml(formattedPeriodLabel)}</strong>
             </div>
           </td>
-          <td style="vertical-align: middle; width: 228px;">
-            <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; text-align: center;">
-              <tr style="background-color: #f1f5f9; color: #334155;">
-                <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">담 당</th>
-                <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">과 장</th>
-                <th style="border: 1px solid #94a3b8; padding: 5px 4px; width: 33.3%; font-weight: 700; text-align: center; vertical-align: middle; white-space: nowrap;">부서장</th>
-              </tr>
-              <tr>
-                <td style="border: 1px solid #94a3b8; height: 44px; padding: 4px; color: #475569; font-size: 11px; font-weight: 600; text-align: center; vertical-align: middle; word-break: keep-all;">${escapeHtml(authorShort)}</td>
-                <td style="border: 1px solid #94a3b8; height: 44px; text-align: center; vertical-align: middle;"></td>
-                <td style="border: 1px solid #94a3b8; height: 44px; text-align: center; vertical-align: middle;"></td>
-              </tr>
-            </table>
+          <td style="vertical-align: middle; width: ${isWeekly ? '228px' : '168px'};">
+            ${approvalBoxHtml}
           </td>
         </tr>
       </table>
 
       <!-- Document Metadata Table -->
-      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 22px; font-size: 12px;">
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 18px; font-size: 12px;">
         <tr>
-          <td style="width: 14%; padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">문서번호</td>
-          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
-          <td style="width: 14%; padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성일시</td>
-          <td style="width: 36%; padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(formattedGeneratedAt)}</td>
+          <td style="width: 14%; padding: 7px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">문서번호</td>
+          <td style="width: 36%; padding: 7px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
+          <td style="width: 14%; padding: 7px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성일시</td>
+          <td style="width: 36%; padding: 7px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; font-variant-numeric: tabular-nums; word-break: keep-all;">${escapeHtml(formattedGeneratedAt)}</td>
         </tr>
         <tr>
-          <td style="padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">보고범위</td>
-          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.scopeLabel))}</td>
-          <td style="padding: 8px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성자</td>
-          <td style="padding: 8px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.departmentName))} ${escapeHtml(cleanReportText(draft.authorName))}</td>
+          <td style="padding: 7px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">보고범위</td>
+          <td style="padding: 7px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.scopeLabel))}</td>
+          <td style="padding: 7px 10px; background-color: #f1f5f9; font-weight: 700; color: #334155; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1; white-space: nowrap;">작성자</td>
+          <td style="padding: 7px 12px; color: #0f172a; text-align: left; vertical-align: middle; border: 1px solid #cbd5e1; word-break: keep-all;">${escapeHtml(cleanReportText(draft.departmentName))} ${escapeHtml(cleanReportText(draft.authorName))}</td>
         </tr>
       </table>
 
       <!-- Executive KPI Strip -->
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; table-layout: fixed;">
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: ${weeklyTeamBarHtml ? '14px' : '22px'}; table-layout: fixed;">
         <tr>
-          <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #f8fafc; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px;">전체 대상 업무</div>
-            <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #0a2540; font-variant-numeric: tabular-nums;">${draft.metrics.total}건</div>
+          <td style="padding: 11px 10px; border: 1px solid #cbd5e1; background-color: #f8fafc; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 3px;">${escapeHtml(kpiLabels.total)}</div>
+            <div style="font-family: ${fontBold}; font-size: 19px; font-weight: 800; color: #0a2540; font-variant-numeric: tabular-nums;">${draft.metrics.total}건</div>
           </td>
-          <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #f0fdf4; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #166534; margin-bottom: 4px;">진행완료</div>
-            <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #15803d; font-variant-numeric: tabular-nums;">${draft.metrics.completed}건</div>
+          <td style="padding: 11px 10px; border: 1px solid #cbd5e1; background-color: #f0fdf4; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: 11px; font-weight: 700; color: #166534; margin-bottom: 3px;">${escapeHtml(kpiLabels.completed)}</div>
+            <div style="font-family: ${fontBold}; font-size: 19px; font-weight: 800; color: #15803d; font-variant-numeric: tabular-nums;">${draft.metrics.completed}건</div>
           </td>
-          <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #eff6ff; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #1e40af; margin-bottom: 4px;">진행예정</div>
-            <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #1d4ed8; font-variant-numeric: tabular-nums;">${draft.metrics.inProgress}건</div>
+          <td style="padding: 11px 10px; border: 1px solid #cbd5e1; background-color: #eff6ff; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: 11px; font-weight: 700; color: #1e40af; margin-bottom: 3px;">${escapeHtml(kpiLabels.planned)}</div>
+            <div style="font-family: ${fontBold}; font-size: 19px; font-weight: 800; color: #1d4ed8; font-variant-numeric: tabular-nums;">${draft.metrics.inProgress}건</div>
           </td>
-          <td style="padding: 12px 10px; border: 1px solid #cbd5e1; background-color: #fffbeb; text-align: center; vertical-align: middle; word-break: keep-all;">
-            <div style="font-size: 11px; font-weight: 700; color: #92400e; margin-bottom: 4px;">완료율 / 핵심업무</div>
-            <div style="font-family: ${fontBold}; font-size: 20px; font-weight: 800; color: #b45309; font-variant-numeric: tabular-nums; white-space: nowrap;">${draft.metrics.completionRate}% <span style="font-size: 12px; font-weight: 600;">(핵심 ${draft.metrics.focus})</span></div>
+          <td style="padding: 11px 10px; border: 1px solid #cbd5e1; background-color: #fffbeb; text-align: center; vertical-align: middle; word-break: keep-all;">
+            <div style="font-size: 11px; font-weight: 700; color: #92400e; margin-bottom: 3px;">${escapeHtml(kpiLabels.rate)}</div>
+            <div style="font-family: ${fontBold}; font-size: 19px; font-weight: 800; color: #b45309; font-variant-numeric: tabular-nums; white-space: nowrap;">${draft.metrics.completionRate}% <span style="font-size: 12px; font-weight: 600;">(핵심 ${draft.metrics.focus})</span></div>
           </td>
         </tr>
       </table>
 
-      <!-- Section 1: Executive Summary -->
-      <div style="margin-bottom: 24px;">
-        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 10px; word-break: keep-all;">
-          1. 종합 요약 (Executive Summary)
+      ${weeklyTeamBarHtml}
+
+      <!-- Section 1: Executive Summary (Concise 1-line overview; no task duplication) -->
+      <div style="margin-bottom: 22px;">
+        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: ${themeAccent}; padding-bottom: 6px; border-bottom: 2px solid ${themeAccent}; margin-bottom: 10px; word-break: keep-all;">
+          ${escapeHtml(sectionLabels.summary)}
         </div>
-        <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 14px 18px; text-align: left;">
-          <p style="margin: 0; font-size: 13.5px; color: #0f172a; line-height: 1.7; font-weight: 500; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formattedExecutiveSummary)}</p>
+        <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid ${themeAccent}; border-radius: 4px; padding: 13px 16px; text-align: left;">
+          <div style="margin: 0; font-size: 13.5px; color: #0f172a; line-height: 1.65; font-weight: 500; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(formattedExecutiveSummary)}</div>
           ${highlightsHtml}
         </div>
       </div>
 
-      <!-- Section 2: Completed Tasks -->
-      <div style="margin-bottom: 24px;">
-        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 8px; word-break: keep-all;">
-          2. 진행완료 업무 실적 (${draft.completedTasks.length}건)
-        </div>
-        ${
-          formattedCompletedOverview
-            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${renderMultilineHtml(formattedCompletedOverview)}</p>`
-            : ''
-        }
-        <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
-          <thead>
-            <tr style="background-color: #0a2540; color: #ffffff;">
-              <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">담당</th>
-              <th style="width: 26%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">업무명</th>
-              <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">주요 실적 및 세부내용</th>
-              <th style="width: 17%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">일시 / 장소</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${renderTaskRows(draft.completedTasks, '해당 기간 진행완료 업무가 없습니다.')}
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Section 3: Planned Tasks -->
-      <div style="margin-bottom: 24px;">
-        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 8px; word-break: keep-all;">
-          3. 진행예정 업무 현황 (${draft.inProgressTasks.length}건)
-        </div>
-        ${
-          formattedInProgressOverview
-            ? `<p style="margin: 0 0 10px 0; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all;">${renderMultilineHtml(formattedInProgressOverview)}</p>`
-            : ''
-        }
-        <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
-          <thead>
-            <tr style="background-color: #0a2540; color: #ffffff;">
-              <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">담당</th>
-              <th style="width: 26%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">업무명</th>
-              <th style="width: 41%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">주요 추진 내용 및 세부사항</th>
-              <th style="width: 17%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #0a2540; white-space: nowrap;">기간 / 장소</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${renderTaskRows(draft.inProgressTasks, '현재 진행예정 업무가 없습니다.')}
-          </tbody>
-        </table>
-      </div>
-
-      ${
-        teamRowsHtml
-          ? `
-      <!-- Section 4: Team Summary -->
-      <div style="margin-bottom: 24px;">
-        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 10px; word-break: keep-all;">
-          4. 파트별 추진 현황 요약
+      <!-- Section 2: Unified Period Tasks Table (Status badge distinguishes 진행완료 vs 진행예정 in 1 clean table) -->
+      <div style="margin-bottom: 22px;">
+        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: ${themeAccent}; padding-bottom: 6px; border-bottom: 2px solid ${themeAccent}; margin-bottom: 10px; word-break: keep-all;">
+          ${escapeHtml(sectionLabels.tasks)}
         </div>
         <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
           <thead>
-            <tr style="background-color: #334155; color: #ffffff;">
-              <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">파트</th>
-              <th style="width: 18%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">추진 현황</th>
-              <th style="width: 66%; padding: 9px 12px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">핵심 추진 요약</th>
+            <tr style="background-color: ${tableHeaderBg}; color: #ffffff;">
+              <th style="width: 10%; padding: 9px 6px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">구분</th>
+              <th style="width: 15%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">담당</th>
+              <th style="width: 24%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">업무명</th>
+              <th style="width: 35%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColDetail)}</th>
+              <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid ${tableHeaderBg}; white-space: nowrap;">${escapeHtml(sectionLabels.tasksColTime)}</th>
             </tr>
           </thead>
           <tbody>
-            ${teamRowsHtml}
-          </tbody>
-        </table>
-      </div>
-      `
-          : ''
-      }
-
-      <!-- Section 5: Risks, Follow-ups & Next Plan -->
-      <div style="margin-bottom: 20px;">
-        <div style="font-family: ${fontBold}; font-size: 14px; font-weight: 700; color: #0a2540; padding-bottom: 6px; border-bottom: 2px solid #0a2540; margin-bottom: 10px; word-break: keep-all;">
-          ${teamRowsHtml ? '5' : '4'}. 주요 이슈 · 협조 요청 및 향후 추진 계획
-        </div>
-        <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
-          <thead>
-            <tr style="background-color: #334155; color: #ffffff;">
-              <th style="width: 10%; padding: 9px 6px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">중요도</th>
-              <th style="width: 16%; padding: 9px 8px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">담당</th>
-              <th style="width: 27%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">안건 / 항목</th>
-              <th style="width: 47%; padding: 9px 10px; font-size: 12px; font-weight: 700; text-align: center; vertical-align: middle; border: 1px solid #334155; white-space: nowrap;">조치 방안 및 향후 계획</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${followUpRowsHtml}
+            ${renderTaskRows(allPeriodTasks, sectionLabels.tasksEmpty, true)}
           </tbody>
         </table>
       </div>
 
       ${upcomingSectionHtml}
 
+      ${followUpSectionHtml}
+
       ${
         formattedClosingNote
           ? `
-        <div style="margin-top: 20px; padding: 13px 16px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all; overflow-wrap: break-word;">
-          <strong style="color: #0a2540;">[종합 의견]</strong> ${renderMultilineHtml(formattedClosingNote)}
+        <div style="margin-top: 18px; padding: 12px 16px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 12.5px; color: #334155; line-height: 1.65; text-align: left; word-break: keep-all; overflow-wrap: break-word;">
+          <strong style="color: ${themeAccent}; margin-right: 6px;">${escapeHtml(sectionLabels.closing)}</strong>${renderMultilineHtml(formattedClosingNote)}
         </div>
       `
           : ''
@@ -975,9 +1223,9 @@ export function buildExecutiveReportHtml(
       ${ctaHtml}
 
       <!-- Official Footer -->
-      <table style="width: 100%; border-collapse: collapse; margin-top: 24px; border-top: 1px solid #cbd5e1;">
+      <table style="width: 100%; border-collapse: collapse; margin-top: 22px; border-top: 1px solid #cbd5e1;">
         <tr>
-          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: left; vertical-align: middle; word-break: keep-all;">본 보고서는 HD현대삼호 동반성장부 통합 업무 워크스페이스에서 작성되었습니다.</td>
+          <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: left; vertical-align: middle; word-break: keep-all;">HD현대삼호 동반성장부 통합 업무 워크스페이스 작성본</td>
           <td style="padding-top: 10px; font-size: 11px; color: #64748b; text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap;">${escapeHtml(cleanReportText(draft.docNumber))}</td>
         </tr>
       </table>
@@ -1015,73 +1263,107 @@ function formatPlainTaskDetail(t: ReportTaskItem): string {
 }
 
 export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
+  const isWeekly = draft.reportType === 'weekly';
+  const allPeriodTasks: ReportTaskItem[] = [
+    ...draft.completedTasks.map((t) => ({ ...t, status: 'completed' as const })),
+    ...draft.inProgressTasks.map((t) => ({ ...t, status: 'todo' as const })),
+  ];
+
   const lines: string[] = [];
   const formattedTitle = formatSentenceText(draft.reportTitle);
   const formattedPeriod = formatPureDateString(draft.periodLabel);
   const formattedGeneratedAt = formatPureDateString(draft.generatedAt);
-  const formattedExecSummary = formatSentenceText(draft.executiveSummary);
-  const formattedCompletedOverview = formatSentenceText(draft.completedOverview);
-  const formattedInProgressOverview = formatSentenceText(draft.inProgressOverview);
-  const formattedClosingNote = formatSentenceText(draft.closingNote);
+  const rawExecSummary = formatSentenceText(draft.executiveSummary);
+  const rawPlainHighlights = draft.keyHighlights
+    .map((item) => formatSentenceText(item).replace(/^[-·•▪‣*]\s+/, ''))
+    .filter(Boolean);
+  const {
+    executiveSummary: formattedExecSummary,
+    keyHighlights: dedupedPlainHighlights,
+  } = dedupeExecutiveSection(rawExecSummary, rawPlainHighlights);
+  const rawClosingNote = formatSentenceText(draft.closingNote);
+  const formattedClosingNote =
+    rawClosingNote && !isNearDuplicateLine(rawClosingNote, formattedExecSummary)
+      ? rawClosingNote
+      : '';
 
   lines.push(`============================================================`);
   lines.push(`[HD현대삼호 ${cleanReportText(draft.departmentName)}] ${formattedTitle}`);
-  lines.push(`문서번호: ${cleanReportText(draft.docNumber)} | 대상기간: ${formattedPeriod}`);
-  lines.push(`보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${cleanReportText(draft.authorName)} | 작성일시: ${formattedGeneratedAt}`);
+  lines.push(
+    `문서번호: ${cleanReportText(draft.docNumber)} | ${isWeekly ? '대상기간' : '기준일자'}: ${formattedPeriod}`
+  );
+  lines.push(
+    `보고범위: ${cleanReportText(draft.scopeLabel)} | 작성자: ${cleanReportText(draft.authorName)} | 작성일시: ${formattedGeneratedAt}`
+  );
   lines.push(`============================================================`);
   lines.push(
-    `■ 업무 현황 요약: 전체 ${draft.metrics.total}건 (진행완료 ${draft.metrics.completed}건 · 진행예정 ${draft.metrics.inProgress}건 · 완료율 ${draft.metrics.completionRate}% · 핵심 ${draft.metrics.focus}건)`
+    `■ ${isWeekly ? '금주' : '금일'} 현황: 전체 ${draft.metrics.total}건 (진행완료 ${draft.metrics.completed}건 · 진행예정 ${draft.metrics.inProgress}건 · 완료율 ${draft.metrics.completionRate}% · 핵심 ${draft.metrics.focus}건)`
   );
+  if (isWeekly && draft.teamSummaries.length > 0) {
+    lines.push(
+      `  파트별 분포: ${draft.teamSummaries
+        .map(
+          (ts) =>
+            `${cleanReportText(ts.team)}(완료 ${ts.completedCount}/예정 ${ts.inProgressCount})`
+        )
+        .join(', ')}`
+    );
+  }
   lines.push('');
-  lines.push(`1. 종합 요약`);
-  lines.push(formattedExecSummary);
-  for (const h of draft.keyHighlights.map((item) => formatSentenceText(item)).filter(Boolean)) {
+  lines.push(`1. ${isWeekly ? '금주 종합 요약' : '금일 핵심 요약'}`);
+  if (formattedExecSummary) lines.push(formattedExecSummary);
+  for (const h of dedupedPlainHighlights) {
     lines.push(`  - ${h}`);
   }
   lines.push('');
-  lines.push(`2. 진행완료 업무 실적 (${draft.completedTasks.length}건)`);
-  if (formattedCompletedOverview) lines.push(`  ${formattedCompletedOverview}`);
-  if (draft.completedTasks.length === 0) {
-    lines.push('  - 해당 기간 진행완료 업무 없음');
+  lines.push(
+    `2. ${isWeekly ? '금주 업무 추진 현황' : '금일 업무 현황'} (${allPeriodTasks.length}건)`
+  );
+  if (allPeriodTasks.length === 0) {
+    lines.push(`  - ${isWeekly ? '금주' : '금일'} 등록된 업무 없음`);
   } else {
-    for (const t of draft.completedTasks) {
+    for (const t of allPeriodTasks) {
+      const statusLabel = t.status === 'completed' ? '진행완료' : '진행예정';
       const detail = formatPlainTaskDetail(t);
       const scheduleStr = formatTaskSchedule(t);
-      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
-      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
-      if (detail !== '-') lines.push(`    · ${detail}`);
-    }
-  }
-  lines.push('');
-  lines.push(`3. 진행예정 업무 현황 (${draft.inProgressTasks.length}건)`);
-  if (formattedInProgressOverview) lines.push(`  ${formattedInProgressOverview}`);
-  if (draft.inProgressTasks.length === 0) {
-    lines.push('  - 진행예정 업무 없음');
-  } else {
-    for (const t of draft.inProgressTasks) {
-      const detail = formatPlainTaskDetail(t);
-      const scheduleStr = formatTaskSchedule(t);
-      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
-      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
-      if (detail !== '-') lines.push(`    · ${detail}`);
-    }
-  }
-
-  if (draft.teamSummaries.length > 0) {
-    lines.push('');
-    lines.push(`4. 파트별 추진 현황`);
-    for (const ts of draft.teamSummaries) {
+      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr]
+        .filter(Boolean)
+        .join(', ');
       lines.push(
-        `  - ${cleanReportText(ts.team)} (진행완료 ${ts.completedCount} / 진행예정 ${ts.inProgressCount}): ${formatSentenceText(ts.summary)}`
+        `  - [${statusLabel}][${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`
       );
+      if (detail !== '-') lines.push(`    · ${detail}`);
     }
   }
 
-  lines.push('');
-  lines.push(`${draft.teamSummaries.length > 0 ? '5' : '4'}. 주요 이슈 · 협조 요청 및 향후 추진 계획`);
-  if (draft.followUps.length === 0) {
-    lines.push('  - 특이 이슈 없음 (정상 추진 중)');
-  } else {
+  let nextNum = 3;
+  if (isWeekly || draft.upcomingTasks.length > 0) {
+    lines.push('');
+    lines.push(
+      `${nextNum++}. ${
+        isWeekly ? '차주 주요 일정 및 추진 계획' : '익일 주요 일정'
+      } (${draft.upcomingTasks.length}건)`
+    );
+    if (draft.upcomingTasks.length === 0) {
+      lines.push(`  - 등록된 ${isWeekly ? '차주' : '익일'} 주요 일정 없음`);
+    } else {
+      for (const t of draft.upcomingTasks) {
+        const detail = formatPlainTaskDetail(t);
+        const scheduleStr = formatTaskSchedule(t);
+        const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr]
+          .filter(Boolean)
+          .join(', ');
+        lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
+        if (detail !== '-') lines.push(`    · ${detail}`);
+      }
+    }
+  }
+
+  if (draft.followUps.length > 0) {
+    lines.push('');
+    lines.push(
+      `${nextNum++}. ${isWeekly ? '주요 이슈 및 협조 요청' : '특이사항 및 협조 요청'} (${draft.followUps.length}건)`
+    );
     for (const fu of draft.followUps) {
       lines.push(
         `  - [${fu.priority}] ${formatSentenceText(fu.item)} (${cleanReportText(fu.owner) || '-'}): ${formatSentenceText(fu.action)}`
@@ -1089,21 +1371,10 @@ export function buildExecutiveReportPlainText(draft: AIReportDraft): string {
     }
   }
 
-  if (draft.upcomingTasks.length > 0) {
-    lines.push('');
-    lines.push(`${draft.teamSummaries.length > 0 ? '6' : '5'}. 예정 및 익일 주요 일정 (${draft.upcomingTasks.length}건)`);
-    for (const t of draft.upcomingTasks) {
-      const detail = formatPlainTaskDetail(t);
-      const scheduleStr = formatTaskSchedule(t);
-      const metaParts = [`담당: ${cleanReportText(t.assignee) || '-'}`, scheduleStr].filter(Boolean).join(', ');
-      lines.push(`  - [${cleanReportText(t.teamName)}] ${formatSentenceText(t.title)} (${metaParts})`);
-      if (detail !== '-') lines.push(`    · ${detail}`);
-    }
-  }
-
   if (formattedClosingNote) {
     lines.push('');
-    lines.push(`[종합 의견] ${formattedClosingNote}`);
+    lines.push(`[${isWeekly ? '주간' : '금일'} 종합 의견] ${formattedClosingNote}`);
   }
   return lines.join('\n');
 }
+

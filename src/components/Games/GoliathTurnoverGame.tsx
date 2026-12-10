@@ -1,9 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import { Play, RotateCcw, Volume2, VolumeX, ArrowLeftRight, Award, AlertTriangle, ShieldCheck, ArrowUp, ArrowDown, ChevronsDown } from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  drawShipyardSkyline,
+  getConcretePattern,
+  getSteelPattern,
+} from "../../lib/gameGraphics";
 
 interface GoliathTurnoverGameProps {
   onFinish: (score: number) => void;
@@ -307,117 +314,171 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
       }
 
       // --- RENDERING ---
-      // 1. Drydock Background with Industrial Overhead Lighting
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-      bgGrad.addColorStop(0, "#09101f");
-      bgGrad.addColorStop(0.65, "#0f172a");
-      bgGrad.addColorStop(1, "#162238");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(-10, -10, w + 20, h + 20);
+      const dockFloorY = h - 42;
 
-      // Subtle drydock gantry floodlight cones
-      const beamGrad = ctx.createRadialGradient(w / 2, 56, 10, w / 2, h * 0.55, w * 0.55);
-      beamGrad.addColorStop(0, "rgba(250, 204, 21, 0.08)");
+      // 1. Atmospheric HD Hyundai Samho Yeongam Shipyard Twilight Skyline & Floodlights
+      drawShipyardSkyline(ctx, w, h, dockFloorY, time * 0.001, { theme: "twilight" });
+
+      // Volumetric gantry overhead work-light cone
+      const beamGrad = ctx.createRadialGradient(w / 2, 56, 12, w / 2, h * 0.56, w * 0.56);
+      beamGrad.addColorStop(0, "rgba(254, 240, 138, 0.14)");
+      beamGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.06)");
       beamGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
       ctx.fillStyle = beamGrad;
       ctx.fillRect(0, 48, w, h - 48);
 
       // Green Laser Touchdown Alignment Zone when block is at 180° ± 5.5°
       if (Math.abs(s.angle - 180) <= 5.5) {
-        const alignGrad = ctx.createLinearGradient(0, h - 180, 0, h - 42);
+        const alignGrad = ctx.createLinearGradient(0, h - 190, 0, dockFloorY);
         alignGrad.addColorStop(0, "rgba(34, 197, 94, 0)");
-        alignGrad.addColorStop(1, "rgba(34, 197, 94, 0.22)");
+        alignGrad.addColorStop(1, "rgba(34, 197, 94, 0.28)");
         ctx.fillStyle = alignGrad;
-        ctx.fillRect(w / 2 - 140, h - 180, 280, 138);
+        ctx.fillRect(w / 2 - 145, h - 190, 290, dockFloorY - (h - 190));
       }
 
-      // Dock floor
-      const dockFloorY = h - 42;
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(0, dockFloorY, w, 42);
+      // Textured Concrete Drydock Floor & Hazard Curb
+      const concretePat = getConcretePattern(ctx, "dark");
+      ctx.fillStyle = concretePat || "#1e293b";
+      ctx.fillRect(0, dockFloorY, w, 46);
+      for (let sx = 0; sx < w; sx += 26) {
+        ctx.fillStyle = (sx / 26) % 2 === 0 ? "#eab308" : "#0f172a";
+        ctx.fillRect(sx, dockFloorY, 26, 4);
+      }
 
-      // Dock floor concrete keel blocks (where 180° inverted hull will land)
+      // Beveled Concrete & Oak Timber Keel Blocks (180° Touchdown Pedestals)
       const keelW = 36;
       for (let kx = w / 2 - 130; kx <= w / 2 + 130; kx += 52) {
-        // Concrete block
-        ctx.fillStyle = "#475569";
+        const kGrad = ctx.createLinearGradient(kx - keelW / 2, dockFloorY - 14, kx + keelW / 2, dockFloorY);
+        kGrad.addColorStop(0, "#64748b");
+        kGrad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = kGrad;
         ctx.fillRect(kx - keelW / 2, dockFloorY - 14, keelW, 14);
-        // Wood oak cap
+        // Oak wood cushion cap
         ctx.fillStyle = "#b45309";
-        ctx.fillRect(kx - keelW / 2, dockFloorY - 18, keelW, 4);
-        // Landing guide target line
-        ctx.strokeStyle = Math.abs(s.angle - 180) <= 5.5 ? "#22c55e" : "rgba(255,255,255,0.2)";
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(kx - keelW / 2, dockFloorY - 18, keelW, 18);
+        ctx.fillRect(kx - keelW / 2, dockFloorY - 19, keelW, 5);
+        ctx.fillStyle = "rgba(254, 240, 138, 0.32)";
+        ctx.fillRect(kx - keelW / 2, dockFloorY - 19, keelW, 1.5);
+        // Landing guide border
+        ctx.strokeStyle = Math.abs(s.angle - 180) <= 5.5 ? "#4ade80" : "rgba(226, 232, 240, 0.25)";
+        ctx.lineWidth = Math.abs(s.angle - 180) <= 5.5 ? 2 : 1.2;
+        ctx.strokeRect(kx - keelW / 2, dockFloorY - 19, keelW, 19);
       }
 
-      // 2. Goliath Crane Overhead Gantry Beam
+      // 2. Beveled HD Hyundai Samho 1200T Goliath Crane Box-Girder Beam
       const gantryY = 48;
-      ctx.fillStyle = "#eab308"; // HD Crane Yellow
-      ctx.fillRect(20, gantryY - 16, w - 40, 24);
-      ctx.strokeStyle = "#ca8a04";
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(20, gantryY - 16, w - 40, 24);
+      const gGrad = ctx.createLinearGradient(0, gantryY - 18, 0, gantryY + 10);
+      gGrad.addColorStop(0, "#fde047");
+      gGrad.addColorStop(0.5, "#eab308");
+      gGrad.addColorStop(1, "#a16207");
+      ctx.fillStyle = gGrad;
+      ctx.fillRect(14, gantryY - 18, w - 28, 26);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.fillRect(14, gantryY - 18, w - 28, 3);
+      ctx.strokeStyle = "#713f12";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(14, gantryY - 18, w - 28, 26);
 
-      // Truss cross bracing
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.4)";
-      ctx.lineWidth = 1.5;
-      for (let tx = 30; tx < w - 40; tx += 36) {
+      // Structural Warren truss cross bracing
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.35)";
+      ctx.lineWidth = 1.6;
+      for (let tx = 26; tx < w - 40; tx += 36) {
         ctx.beginPath();
-        ctx.moveTo(tx, gantryY - 16);
+        ctx.moveTo(tx, gantryY - 18);
         ctx.lineTo(tx + 18, gantryY + 8);
-        ctx.lineTo(tx + 36, gantryY - 16);
+        ctx.lineTo(tx + 36, gantryY - 18);
         ctx.stroke();
       }
 
-      // Gantry Crane Logo
-      ctx.fillStyle = "#002c6c";
-      ctx.font = getGameCanvasFont(11, "bold");
+      // Crisp Gantry Crane Nameplate
+      ctx.fillStyle = "rgba(0, 44, 108, 0.9)";
+      ctx.fillRect(w / 2 - 114, gantryY - 13, 228, 16);
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = getGameCanvasFont(10.5, "black");
       ctx.textAlign = "center";
-      ctx.fillText("HD HYUNDAI GOLIATH CRANE 1200T", w / 2, gantryY - 1);
+      ctx.textBaseline = "middle";
+      ctx.fillText("HD HYUNDAI GOLIATH CRANE 1200T", w / 2, gantryY - 4.5);
+      ctx.textBaseline = "alphabetic";
 
-      // 3. Main (H1) and Aux (H2) Trolleys & Cables
+      // 3. Main (H1) and Aux (H2) Dual-Sheave Trolleys & Multi-Part Wire Ropes
       const t1X = w / 2 - Math.max(70, w * 0.18);
       const t2X = w / 2 + Math.max(70, w * 0.18);
 
-      // Trolley 1 (Main Hoist)
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(t1X - 22, gantryY + 8, 44, 16);
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = getGameCanvasFont(9, "bold");
-      ctx.fillText("주권 (H1)", t1X, gantryY + 20);
+      const drawTrolley = (tx: number, label: string, accent: string) => {
+        const tg = ctx.createLinearGradient(tx - 26, gantryY + 8, tx + 26, gantryY + 26);
+        tg.addColorStop(0, "#334155");
+        tg.addColorStop(1, "#0f172a");
+        ctx.fillStyle = tg;
+        ctx.fillRect(tx - 26, gantryY + 8, 52, 18);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(tx - 26, gantryY + 8, 52, 18);
+        ctx.fillStyle = accent;
+        ctx.font = getGameCanvasFont(9, "black");
+        ctx.textAlign = "center";
+        ctx.fillText(label, tx, gantryY + 20);
+      };
 
-      // Trolley 2 (Aux Hoist)
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(t2X - 22, gantryY + 8, 44, 16);
-      ctx.fillStyle = "#f97316";
-      ctx.fillText("보권 (H2)", t2X, gantryY + 20);
+      drawTrolley(t1X, "주권 (H1)", "#38bdf8");
+      drawTrolley(t2X, "보권 (H2)", "#fb923c");
 
-      // Hook positions
       const h1Pos = { x: t1X, y: s.h1Y };
       const h2Pos = { x: t2X, y: s.h2Y };
 
-      // Wire Cable 1
-      ctx.strokeStyle = s.tension1 > 820 ? "#ef4444" : "#94a3b8";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(t1X, gantryY + 24);
-      ctx.lineTo(h1Pos.x, h1Pos.y);
-      ctx.stroke();
+      const drawMultiRope = (x: number, y1: number, y2: number, tension: number) => {
+        const danger = tension > 820;
+        if (danger) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          ctx.moveTo(x, y1);
+          ctx.lineTo(x, y2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.strokeStyle = danger ? "#f87171" : "#cbd5e1";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - 4, y1);
+        ctx.lineTo(x - 3, y2);
+        ctx.moveTo(x + 4, y1);
+        ctx.lineTo(x + 3, y2);
+        ctx.stroke();
+      };
 
-      // Wire Cable 2
-      ctx.strokeStyle = s.tension2 > 820 ? "#ef4444" : "#94a3b8";
-      ctx.beginPath();
-      ctx.moveTo(t2X, gantryY + 24);
-      ctx.lineTo(h2Pos.x, h2Pos.y);
-      ctx.stroke();
+      drawMultiRope(t1X, gantryY + 26, h1Pos.y - 14, s.tension1);
+      drawMultiRope(t2X, gantryY + 26, h2Pos.y - 14, s.tension2);
 
-      // Hooks
-      ctx.fillStyle = "#475569";
-      ctx.fillRect(h1Pos.x - 10, h1Pos.y - 12, 20, 12);
-      ctx.fillRect(h2Pos.x - 10, h2Pos.y - 12, 20, 12);
+      // Detailed Forged Crane Sheave Hook Blocks (Yellow/Black hazard striped)
+      const drawHookBlock = (hx: number, hy: number) => {
+        ctx.save();
+        ctx.translate(hx, hy);
+        const hbGrad = ctx.createLinearGradient(-12, -16, 12, 0);
+        hbGrad.addColorStop(0, "#facc15");
+        hbGrad.addColorStop(1, "#a16207");
+        ctx.fillStyle = hbGrad;
+        ctx.beginPath();
+        ctx.roundRect(-11, -16, 22, 15, 3);
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(-11, -10, 22, 4);
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-11, -16, 22, 15);
+        // Forged steel J-hook
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 3, 4.5, -Math.PI * 0.4, Math.PI * 1.15);
+        ctx.stroke();
+        ctx.restore();
+      };
 
-      // 4. Suspended 900-Ton Curved Ship Mega-Block
+      drawHookBlock(h1Pos.x, h1Pos.y);
+      drawHookBlock(h2Pos.x, h2Pos.y);
+
+      // 4. Suspended 900-Ton Curved Brushed-Steel Ship Mega-Block
       const blockCenterX = (h1Pos.x + h2Pos.x) / 2;
       const blockCenterY = (h1Pos.y + h2Pos.y) / 2 + 25;
       const blockRad = (s.angle * Math.PI) / 180;
@@ -426,72 +487,126 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
       ctx.translate(blockCenterX, blockCenterY);
       ctx.rotate(blockRad);
 
-      const blockW = 160;
-      const blockH = 46;
+      const blockW = 166;
+      const blockH = 48;
 
-      // Curved Hull Shell Plating (Primer Red)
-      ctx.fillStyle = "#991b1b";
+      // Cast shadow
+      ctx.fillStyle = "rgba(2, 6, 23, 0.48)";
       ctx.beginPath();
-      ctx.roundRect(-blockW / 2, -blockH / 2, blockW, blockH, [0, 0, 18, 18]);
+      ctx.roundRect(-blockW / 2 + 4, -blockH / 2 + 5, blockW, blockH, [2, 2, 20, 20]);
       ctx.fill();
-      ctx.strokeStyle = "#f87171";
-      ctx.lineWidth = 2.5;
+
+      // 3D Curved Primer-Red Shipbuilding Steel Hull Shell
+      const hullGrad = ctx.createLinearGradient(0, -blockH / 2, 0, blockH / 2);
+      hullGrad.addColorStop(0, "#b91c1c");
+      hullGrad.addColorStop(0.45, "#991b1b");
+      hullGrad.addColorStop(1, "#450a0a");
+      ctx.fillStyle = hullGrad;
+      ctx.beginPath();
+      ctx.roundRect(-blockW / 2, -blockH / 2, blockW, blockH, [2, 2, 20, 20]);
+      ctx.fill();
+
+      // Brushed steel plate pattern overlay
+      const steelPat = getSteelPattern(ctx, "mid");
+      if (steelPat) {
+        ctx.save();
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = steelPat;
+        ctx.beginPath();
+        ctx.roundRect(-blockW / 2, -blockH / 2, blockW, blockH, [2, 2, 20, 20]);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Internal structural stiffener frames & circular lightening cutouts
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.22)";
+      ctx.lineWidth = 2;
+      for (let sx = -blockW / 2 + 22; sx < blockW / 2 - 12; sx += 24) {
+        ctx.beginPath();
+        ctx.moveTo(sx, -blockH / 2 + 2);
+        ctx.lineTo(sx, blockH / 2 - 7);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+        ctx.beginPath();
+        ctx.arc(sx + 12, 2, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Hull shell outer bevel edge
+      ctx.strokeStyle = "#fca5a5";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(-blockW / 2, -blockH / 2, blockW, blockH, [2, 2, 20, 20]);
       ctx.stroke();
 
-      // Internal Steel Stiffeners
-      ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 2;
-      for (let sx = -blockW / 2 + 18; sx < blockW / 2; sx += 24) {
+      // Heavy Lifting Padeye Lugs on Port & Starboard
+      for (const px of [-54, 54]) {
+        ctx.fillStyle = "#fbbf24";
         ctx.beginPath();
-        ctx.moveTo(sx, -blockH / 2);
-        ctx.lineTo(sx, blockH / 2 - 6);
-        ctx.stroke();
+        ctx.arc(px, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(px, 0, 2.5, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Center of Gravity Marker
       ctx.beginPath();
-      ctx.arc(0, 0, 8, 0, Math.PI * 2);
-      ctx.fillStyle = "#eab308";
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#facc15";
       ctx.fill();
-      ctx.strokeStyle = "#000000";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.8;
       ctx.stroke();
-      ctx.fillStyle = "#000000";
-      ctx.font = getGameCanvasFont(7, "black");
-      ctx.fillText("CG", 0, 2.5);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = getGameCanvasFont(7.5, "black");
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("CG", 0, 0.5);
 
-      // 180° Target Touchdown Green Flange
-      ctx.fillStyle = "#22c55e";
-      ctx.fillRect(-blockW / 2 + 12, -blockH / 2 - 4, blockW - 24, 4);
+      // 180° Target Touchdown Emerald Flange
+      ctx.fillStyle = "#34d399";
+      ctx.fillRect(-blockW / 2 + 12, -blockH / 2 - 4, blockW - 24, 4.5);
 
       ctx.restore();
 
-      // Slings connecting hooks to block
+      // Braided Wire Slings connecting forged hooks to block padeyes
+      const slingP1X = blockCenterX + Math.cos(blockRad) * -54;
+      const slingP1Y = blockCenterY + Math.sin(blockRad) * -54;
+      const slingP2X = blockCenterX + Math.cos(blockRad) * 54;
+      const slingP2Y = blockCenterY + Math.sin(blockRad) * 54;
       ctx.strokeStyle = "#e2e8f0";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(h1Pos.x, h1Pos.y);
-      ctx.lineTo(blockCenterX - 52, blockCenterY);
-      ctx.moveTo(h2Pos.x, h2Pos.y);
-      ctx.lineTo(blockCenterX + 52, blockCenterY);
+      ctx.moveTo(h1Pos.x, h1Pos.y + 4);
+      ctx.lineTo(slingP1X, slingP1Y);
+      ctx.moveTo(h2Pos.x, h2Pos.y + 4);
+      ctx.lineTo(slingP2X, slingP2Y);
       ctx.stroke();
 
-      // 5. Inclinometer Angle Display Badge
+      // 5. Crisp Digital Inclinometer Angle Instrument Badge
       ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-      ctx.fillRect(w - 145, 62, 135, 68);
-      ctx.strokeStyle = "#334155";
-      ctx.strokeRect(w - 145, 62, 135, 68);
+      ctx.beginPath();
+      ctx.roundRect(w - 146, 62, 136, 70, 8);
+      ctx.fill();
+      ctx.strokeStyle = Math.abs(s.angle - 180) <= 5.5 ? "#34d399" : "#334155";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
 
       ctx.fillStyle = "#94a3b8";
       ctx.font = getGameCanvasFont(10, "medium");
       ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
       ctx.fillText("현재 반전 각도:", w - 135, 80);
       ctx.fillStyle = Math.abs(s.angle - 180) <= 5.5 ? "#4ade80" : "#fbbf24";
       ctx.font = getGameCanvasFont(20, "black", true);
-      ctx.fillText(`${s.angle.toFixed(1)}°`, w - 135, 104);
+      ctx.fillText(`${s.angle.toFixed(1)}°`, w - 135, 105);
       ctx.fillStyle = "#38bdf8";
       ctx.font = getGameCanvasFont(9, "bold");
-      ctx.fillText("목표: 180.0° 완착", w - 135, 120);
+      ctx.fillText("목표: 180.0° 완착", w - 135, 122);
+
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.25 });
 
       fx.renderWorldFX(ctx);
       fx.renderScreenFX(ctx, w, h);
@@ -606,42 +721,43 @@ export default function GoliathTurnoverGame({ onFinish }: GoliathTurnoverGamePro
 
         {/* READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-            <div className="w-12 h-12 rounded-2xl bg-orange-500/20 border border-orange-500/30 flex items-center justify-center mb-3 text-orange-400 shadow-lg">
-              <ArrowLeftRight className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              900T 메가블록 공중 턴오버
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              블록을 180° 뒤집은 뒤 바닥 반목에 안전하게 내려놓으세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="turnover" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-cyan-400 mb-0.5">Q/A (주권) · W/S (보권)</div>
-                <div className="text-xs font-bold text-white">높이 차로 180° 회전</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">주권 올리고 보권 내리면 회전</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-rose-400 mb-0.5">와이어 하중 주의</div>
-                <div className="text-xs font-bold text-white">820T 초과 금지</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">급격히 돌리면 케이블 과부하</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">Space (동시 하강)</div>
-                <div className="text-xs font-bold text-white">180° 도달 후 안착</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">녹색 구역에 닿으면 즉시 완료</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="turnover"
+                title="900T 메가블록 공중 턴오버"
+                subtitle="블록을 180° 뒤집은 뒤 바닥 반목에 안전하게 내려놓으세요."
+                icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-orange-600/30 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              턴오버 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-cyan-400 mb-0.5">Q/A (주권) · W/S (보권)</div>
+                  <div className="text-xs font-bold text-white">높이 차로 180° 회전</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">주권 올리고 보권 내리면 회전</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-rose-400 mb-0.5">와이어 하중 주의</div>
+                  <div className="text-xs font-bold text-white">820T 초과 금지</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">급격히 돌리면 케이블 과부하</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">Space (동시 하강)</div>
+                  <div className="text-xs font-bold text-white">180° 도달 후 안착</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">녹색 구역에 닿으면 즉시 완료</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-orange-600 hover:bg-orange-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-orange-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                턴오버 시작
+              </button>
+            </div>
           </div>
         )}
 

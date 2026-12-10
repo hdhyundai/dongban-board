@@ -224,31 +224,51 @@ export class CanvasFXManager {
   }
 
   public renderWorldFX(ctx: CanvasRenderingContext2D) {
-    // Shockwaves
+    // Shockwaves with subtle glow
     for (const r of this.rings) {
       const alpha = Math.max(0, r.life / r.maxLife);
       ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = alpha * 0.85;
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = Math.max(1, r.lineWidth * alpha);
+      ctx.lineWidth = Math.max(1.2, r.lineWidth * alpha);
       ctx.beginPath();
       ctx.arc(r.x, r.y, Math.max(1, r.radius), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.lineWidth = Math.max(2.5, r.lineWidth * alpha * 2.4);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Glowing sparks with motion streak
-    for (const sp of this.sparks) {
-      const alpha = Math.max(0, sp.life / sp.maxLife);
+    // Glowing sparks with additive motion streak & incandescent core
+    if (this.sparks.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = sp.color;
-      ctx.lineWidth = sp.size;
+      ctx.globalCompositeOperation = "lighter";
       ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y);
-      ctx.lineTo(sp.x - sp.vx * 0.025, sp.y - sp.vy * 0.025);
-      ctx.stroke();
+      for (const sp of this.sparks) {
+        const alpha = Math.max(0, sp.life / sp.maxLife);
+        const tailX = sp.x - sp.vx * 0.032;
+        const tailY = sp.y - sp.vy * 0.032;
+
+        // Outer colored bloom trail
+        ctx.globalAlpha = alpha * 0.45;
+        ctx.strokeStyle = sp.color;
+        ctx.lineWidth = sp.size * 2.1;
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(tailX, tailY);
+        ctx.stroke();
+
+        // Crisp bright spark core
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1, sp.size * 0.72);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(sp.x - sp.vx * 0.015, sp.y - sp.vy * 0.015);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }

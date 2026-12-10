@@ -37,6 +37,8 @@ import {
   GAME_LIST,
   GAME_VISUAL_MAP,
   GameVisualMeta,
+  getSplitImgPositionClass,
+  getSplitObjectPosition,
 } from "../../lib/visualAssets";
 
 // 11 Dedicated Shipyard Games
@@ -124,16 +126,22 @@ function GameArtImage({
   }
 
   return (
-    <img
-      src={game.image}
-      alt={game.alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      style={{ objectPosition: game.objectPosition }}
-      className={`w-full h-full object-cover transition-transform duration-500 ${game.transformClass} ${
-        hoverZoom ? "group-hover:brightness-110" : ""
-      } ${className}`}
-    />
+    <div className={`relative w-full h-full overflow-hidden ${className}`}>
+      <img
+        src={game.image}
+        alt={game.alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        style={{
+          objectPosition: getSplitObjectPosition(game.split, game.focalY),
+        }}
+        className={`${getSplitImgPositionClass(
+          game.split
+        )} transition-all duration-500 ${
+          hoverZoom ? "group-hover:brightness-110" : ""
+        }`}
+      />
+    </div>
   );
 }
 

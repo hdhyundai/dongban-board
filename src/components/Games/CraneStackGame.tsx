@@ -1,9 +1,16 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import { Play, RotateCcw, Volume2, VolumeX, Trophy, Anchor, Wind, Flame } from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  drawDetailedHullBlock,
+  drawShipyardSkyline,
+  getConcretePattern,
+} from "../../lib/gameGraphics";
 
 interface CraneStackGameProps {
   onFinish: (score: number) => void;
@@ -425,62 +432,28 @@ export default function CraneStackGame({ onFinish }: CraneStackGameProps) {
       weldFlash: number,
       feverGlow: boolean
     ) => {
-      // Metallic vertical gradient body
-      const grad = ctx.createLinearGradient(x, y, x, y + h);
-      grad.addColorStop(0, color);
-      grad.addColorStop(0.5, color);
-      grad.addColorStop(1, "#090f1d");
-      ctx.fillStyle = grad;
-      ctx.fillRect(x, y, w, h);
+      const displayLabel = w > 140 ? `${code} · ${label}` : w >= 72 ? code : undefined;
+      drawDetailedHullBlock(ctx, x, y, w, h, {
+        baseColor: color,
+        darkColor: "#0a1120",
+        accentColor: feverGlow ? "#fbbf24" : accent,
+        label: displayLabel,
+        showPadeyes: true,
+        perfectGlow: feverGlow ? 0.65 : weldFlash * 0.85,
+      });
 
-      // Specular top bevel
-      ctx.fillStyle = feverGlow ? "rgba(253, 224, 71, 0.55)" : "rgba(255, 255, 255, 0.26)";
-      ctx.fillRect(x, y, w, 3);
-
-      // Bottom weld seam shadow
-      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-      ctx.fillRect(x, y + h - 3, w, 3);
-
-      // Vertical hull stiffener ribs
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = 1;
-      const ribStep = 26;
-      for (let rx = x + ribStep; rx < x + w - 8; rx += ribStep) {
-        ctx.beginPath();
-        ctx.moveTo(rx, y + 3);
-        ctx.lineTo(rx, y + h - 3);
-        ctx.stroke();
-      }
-
-      // Accent edge strips (port & starboard weld markings)
-      ctx.fillStyle = feverGlow ? "#fbbf24" : accent;
-      ctx.fillRect(x, y + 3, 4, h - 6);
-      ctx.fillRect(x + w - 4, y + 3, 4, h - 6);
-
-      // Outer structural outline
-      ctx.strokeStyle = feverGlow ? "rgba(250, 204, 21, 0.8)" : "rgba(226, 232, 240, 0.28)";
-      ctx.lineWidth = feverGlow ? 1.6 : 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-
-      // White-hot weld flash along bottom seam on landing
+      // Incandescent white-hot molten weld seam flash on landing
       if (weldFlash > 0.02) {
         ctx.save();
+        ctx.globalCompositeOperation = "lighter";
         ctx.globalAlpha = weldFlash;
-        ctx.fillStyle = "#fef08a";
-        ctx.shadowColor = "#f59e0b";
-        ctx.shadowBlur = 14;
-        ctx.fillRect(x - 2, y + h - 3, w + 4, 4);
+        const seamGrad = ctx.createLinearGradient(x, y + h - 5, x, y + h + 5);
+        seamGrad.addColorStop(0, "rgba(251, 146, 60, 0)");
+        seamGrad.addColorStop(0.5, "rgba(254, 249, 195, 0.95)");
+        seamGrad.addColorStop(1, "rgba(245, 158, 11, 0)");
+        ctx.fillStyle = seamGrad;
+        ctx.fillRect(x - 4, y + h - 5, w + 8, 10);
         ctx.restore();
-      }
-
-      // Block designation text
-      if (w >= 78) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-        ctx.font = getGameCanvasFont(10, "bold");
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const displayLabel = w > 140 ? `${code} · ${label}` : code;
-        ctx.fillText(displayLabel, x + w / 2, y + h / 2 + 0.5);
       }
     };
 
@@ -543,90 +516,65 @@ export default function CraneStackGame({ onFinish }: CraneStackGameProps) {
       const shake = fx.getShakeOffset();
       ctx.translate(shake.x, shake.y);
 
-      // 1. Dynamic Shipyard Sky (transitions subtly from deep harbor night to dawn glow as tower rises)
+      // 1 & 2. Atmospheric HD Hyundai Samho Yeongam Shipyard Skyline with Parallax
       const altitudeRatio = Math.min(1, s.blockCount / 22);
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, feverActive ? "#1c1330" : "#050b18");
-      skyGrad.addColorStop(0.55, altitudeRatio > 0.5 ? "#162d54" : "#0f1e3a");
-      skyGrad.addColorStop(1, feverActive ? "#3b2314" : "#1c3861");
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(-16, -16, w + 32, h + 32);
+      const bgShiftY = Math.min(140, s.cameraY * 0.2);
+      const horizonY = Math.min(h + 110, h - 54 + bgShiftY);
+      drawShipyardSkyline(ctx, w, h, horizonY, now * 0.001, {
+        theme: feverActive ? "dusk" : altitudeRatio > 0.45 ? "twilight" : "night",
+      });
+      if (horizonY < h) {
+        ctx.fillStyle = "#081224";
+        ctx.fillRect(-16, horizonY, w + 32, h - horizonY + 32);
+      }
 
-      // Twinkling stars in upper sky
+      // Twinkling upper-atmosphere stars
       for (const st of STARS) {
-        const twinkle = 0.35 + 0.5 * Math.sin(now * 0.002 + st.phase);
-        ctx.fillStyle = `rgba(226, 232, 240, ${twinkle * (0.4 + altitudeRatio * 0.6)})`;
+        const twinkle = 0.3 + 0.5 * Math.sin(now * 0.002 + st.phase);
+        ctx.fillStyle = `rgba(226, 232, 240, ${(twinkle * (0.35 + altitudeRatio * 0.65)).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
+        ctx.arc(st.x * w, st.y * h * 0.68, st.r, 0, Math.PI * 2);
         ctx.fill();
       }
-
-      // 2. Parallax Yeongam Shipyard Skyline Silhouettes (moves at 22% camera speed)
-      const bgShiftY = s.cameraY * 0.22;
-      ctx.save();
-      ctx.translate(0, bgShiftY);
-      const horizonY = h - 78;
-
-      // Distant silhouette gantry cranes & dock sheds
-      ctx.fillStyle = "rgba(10, 19, 36, 0.72)";
-      ctx.fillRect(0, horizonY - 26, w, 140);
-
-      // Left background Goliath silhouette
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-      ctx.lineWidth = 3;
-      const gLeftX = w * 0.14;
-      ctx.beginPath();
-      ctx.moveTo(gLeftX - 38, horizonY);
-      ctx.lineTo(gLeftX - 24, horizonY - 120);
-      ctx.lineTo(gLeftX + 68, horizonY - 120);
-      ctx.lineTo(gLeftX + 82, horizonY);
-      ctx.stroke();
-
-      // Right background crane silhouette
-      const gRightX = w * 0.84;
-      ctx.beginPath();
-      ctx.moveTo(gRightX - 58, horizonY);
-      ctx.lineTo(gRightX - 44, horizonY - 105);
-      ctx.lineTo(gRightX + 36, horizonY - 105);
-      ctx.lineTo(gRightX + 48, horizonY);
-      ctx.stroke();
-
-      // Warm shipyard floodlight reflections along horizon
-      for (let lx = 40; lx < w; lx += 85) {
-        const lg = ctx.createRadialGradient(lx, horizonY - 12, 1, lx, horizonY - 12, 24);
-        lg.addColorStop(0, "rgba(251, 191, 36, 0.26)");
-        lg.addColorStop(1, "rgba(251, 191, 36, 0)");
-        ctx.fillStyle = lg;
-        ctx.beginPath();
-        ctx.arc(lx, horizonY - 12, 24, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
 
       // 3. World Space (Camera Translated)
       ctx.save();
       ctx.translate(0, s.cameraY);
 
-      // Concrete Drydock Floor & Hazard Rim
+      // Concrete Drydock Floor with Marine Aggregate Texture & Hazard Rim
       const dockY = s.baseY;
-      const floorGrad = ctx.createLinearGradient(0, dockY + 34, 0, dockY + 140);
-      floorGrad.addColorStop(0, "#1e293b");
-      floorGrad.addColorStop(1, "#090f1a");
-      ctx.fillStyle = floorGrad;
+      const concretePat = getConcretePattern(ctx, "dark");
+      ctx.fillStyle = concretePat || "#1e293b";
+      ctx.fillRect(-16, dockY + 34, w + 32, 180);
+      const floorShade = ctx.createLinearGradient(0, dockY + 34, 0, dockY + 135);
+      floorShade.addColorStop(0, "rgba(15, 23, 42, 0.25)");
+      floorShade.addColorStop(1, "rgba(2, 6, 23, 0.85)");
+      ctx.fillStyle = floorShade;
       ctx.fillRect(-16, dockY + 34, w + 32, 180);
 
-      // Yellow/black industrial dock curb
-      for (let sx = 0; sx < w; sx += 28) {
-        ctx.fillStyle = (sx / 28) % 2 === 0 ? "#eab308" : "#0f172a";
-        ctx.fillRect(sx, dockY + 34, 28, 5);
+      // Yellow/black diagonal-feel industrial dock safety curb
+      for (let sx = 0; sx < w; sx += 26) {
+        ctx.fillStyle = (sx / 26) % 2 === 0 ? "#eab308" : "#0f172a";
+        ctx.fillRect(sx, dockY + 34, 26, 6);
       }
+      ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.fillRect(0, dockY + 34, w, 1.5);
 
-      // Keel support stanchions
-      for (let bx = 28; bx < w - 28; bx += 68) {
-        ctx.fillStyle = "#334155";
+      // Beveled Concrete & Oak Timber Keel Support Stanchions
+      for (let bx = 26; bx < w - 26; bx += 68) {
+        const stanchionGrad = ctx.createLinearGradient(bx, dockY + 18, bx + 40, dockY + 34);
+        stanchionGrad.addColorStop(0, "#475569");
+        stanchionGrad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = stanchionGrad;
         ctx.fillRect(bx, dockY + 18, 40, 16);
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.18)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, dockY + 18.5, 39, 15);
+        // Oak timber cap
         ctx.fillStyle = "#92400e";
-        ctx.fillRect(bx + 2, dockY + 14, 36, 4);
+        ctx.fillRect(bx + 2, dockY + 13, 36, 5);
+        ctx.fillStyle = "rgba(253, 224, 71, 0.25)";
+        ctx.fillRect(bx + 2, dockY + 13, 36, 1.5);
       }
 
       // Laser Vertical Alignment Guide (helps early floors, fades subtly for mastery)
@@ -688,58 +636,97 @@ export default function CraneStackGame({ onFinish }: CraneStackGameProps) {
         const beamY = curr.y - 96;
         const trolleyX = s.craneTrolleyX + s.cableSwing;
 
-        // Overhead Goliath Gantry Beam
-        const beamGrad = ctx.createLinearGradient(0, beamY - 22, 0, beamY);
-        beamGrad.addColorStop(0, feverActive ? "#fde047" : "#f59e0b");
-        beamGrad.addColorStop(1, feverActive ? "#d97706" : "#b45309");
+        // Overhead HD Hyundai Samho Goliath Box-Girder Beam
+        const beamGrad = ctx.createLinearGradient(0, beamY - 24, 0, beamY);
+        beamGrad.addColorStop(0, feverActive ? "#fef08a" : "#fbbf24");
+        beamGrad.addColorStop(0.55, feverActive ? "#f59e0b" : "#d97706");
+        beamGrad.addColorStop(1, "#78350f");
         ctx.fillStyle = beamGrad;
-        ctx.fillRect(-16, beamY - 20, w + 32, 16);
+        ctx.fillRect(-16, beamY - 22, w + 32, 18);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+        ctx.fillRect(-16, beamY - 22, w + 32, 2.5);
+        ctx.fillStyle = "#002c6c";
+        ctx.fillRect(-16, beamY - 12, w + 32, 4);
 
-        // Diagonal truss ribs on gantry beam
-        ctx.strokeStyle = "rgba(15, 23, 42, 0.45)";
-        ctx.lineWidth = 1.5;
+        // Diagonal structural truss ribs on gantry beam
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.42)";
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         for (let tx = 0; tx < w; tx += 26) {
-          ctx.moveTo(tx, beamY - 20);
+          ctx.moveTo(tx, beamY - 22);
           ctx.lineTo(tx + 13, beamY - 4);
-          ctx.lineTo(tx + 26, beamY - 20);
+          ctx.lineTo(tx + 26, beamY - 22);
         }
         ctx.stroke();
 
-        // Trolley Carriage
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(trolleyX - 24, beamY - 18, 48, 22);
+        // Twin-Drum Trolley Carriage with Illuminated Operator Cabin
+        const trolGrad = ctx.createLinearGradient(trolleyX - 28, beamY - 20, trolleyX + 28, beamY + 6);
+        trolGrad.addColorStop(0, "#334155");
+        trolGrad.addColorStop(1, "#0f172a");
+        ctx.fillStyle = trolGrad;
+        ctx.fillRect(trolleyX - 28, beamY - 20, 56, 25);
         ctx.strokeStyle = "#f59e0b";
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(trolleyX - 24, beamY - 18, 48, 22);
+        ctx.strokeRect(trolleyX - 28, beamY - 20, 56, 25);
+        // Illuminated cabin glass
+        ctx.fillStyle = "rgba(56, 189, 248, 0.72)";
+        ctx.fillRect(trolleyX - 10, beamY - 13, 20, 8);
+        // Warning beacon on trolley
+        ctx.fillStyle = Math.sin(now * 0.01) > 0 ? "#fde047" : "#f59e0b";
+        ctx.beginPath();
+        ctx.arc(trolleyX + 20, beamY - 15, 2.6, 0, Math.PI * 2);
+        ctx.fill();
 
         // Spreader Bar
-        const spreaderY = curr.y - 26;
-        const spreaderW = Math.max(36, curr.width * 0.72);
+        const spreaderY = curr.y - 28;
+        const spreaderW = Math.max(42, curr.width * 0.72);
         const spreaderX = curr.x + curr.width / 2;
 
-        // Main Hoist Wire Ropes (Trolley -> Spreader)
+        // Multi-part Braided Hoist Wire Ropes (Trolley -> Spreader)
         ctx.strokeStyle = "#cbd5e1";
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(trolleyX - 10, beamY + 4);
+        ctx.moveTo(trolleyX - 13, beamY + 5);
         ctx.lineTo(spreaderX - spreaderW * 0.35, spreaderY);
-        ctx.moveTo(trolleyX + 10, beamY + 4);
+        ctx.moveTo(trolleyX - 9, beamY + 5);
+        ctx.lineTo(spreaderX - spreaderW * 0.35 + 3, spreaderY);
+        ctx.moveTo(trolleyX + 9, beamY + 5);
+        ctx.lineTo(spreaderX + spreaderW * 0.35 - 3, spreaderY);
+        ctx.moveTo(trolleyX + 13, beamY + 5);
         ctx.lineTo(spreaderX + spreaderW * 0.35, spreaderY);
         ctx.stroke();
 
-        // Spreader Steel Beam
-        ctx.fillStyle = "#f59e0b";
-        ctx.fillRect(spreaderX - spreaderW / 2, spreaderY, spreaderW, 6);
+        // Beveled Spreader Steel Beam with Sheave Pulleys
+        const spGrad = ctx.createLinearGradient(0, spreaderY, 0, spreaderY + 8);
+        spGrad.addColorStop(0, "#fde047");
+        spGrad.addColorStop(0.5, "#f59e0b");
+        spGrad.addColorStop(1, "#92400e");
+        ctx.fillStyle = spGrad;
+        ctx.fillRect(spreaderX - spreaderW / 2, spreaderY, spreaderW, 8);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(spreaderX - spreaderW / 2, spreaderY, spreaderW, 8);
+
+        // Pulley sheaves on spreader
+        for (const px of [spreaderX - spreaderW * 0.35, spreaderX + spreaderW * 0.35]) {
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(px, spreaderY - 2, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#94a3b8";
+          ctx.beginPath();
+          ctx.arc(px, spreaderY - 2, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         // Sling Shackles (Spreader -> Block Lug)
-        ctx.strokeStyle = "#94a3b8";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.moveTo(spreaderX - spreaderW / 2 + 4, spreaderY + 6);
-        ctx.lineTo(curr.x + 12, curr.y);
-        ctx.moveTo(spreaderX + spreaderW / 2 - 4, spreaderY + 6);
-        ctx.lineTo(curr.x + curr.width - 12, curr.y);
+        ctx.moveTo(spreaderX - spreaderW / 2 + 5, spreaderY + 8);
+        ctx.lineTo(curr.x + curr.width * 0.22, curr.y);
+        ctx.moveTo(spreaderX + spreaderW / 2 - 5, spreaderY + 8);
+        ctx.lineTo(curr.x + curr.width * 0.78, curr.y);
         ctx.stroke();
 
         // Active Block
@@ -760,6 +747,9 @@ export default function CraneStackGame({ onFinish }: CraneStackGameProps) {
       // World-space FX (sparks & shockwaves)
       fx.renderWorldFX(ctx);
       ctx.restore(); // end camera translate
+
+      // Subtle cinematic framing vignette
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.28, warmTopGlow: feverActive ? 0.14 : 0.06 });
 
       // Screen-space FX (flashes & floating score popups)
       fx.renderScreenFX(ctx, w, h);
@@ -846,53 +836,60 @@ export default function CraneStackGame({ onFinish }: CraneStackGameProps) {
       {gameState !== "PLAYING" && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center p-6 z-20 text-center animate-in fade-in duration-200 cursor-default"
+          className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-5 z-20 text-center animate-in fade-in duration-200 cursor-default overflow-y-auto"
         >
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center mb-3 shadow-xl shadow-amber-500/20">
-            <Anchor className="w-6 h-6 text-slate-950 stroke-[2.5]" />
+          <GameIntroBackdrop gameId="crane" />
+
+          <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+            {gameState === "READY" ? (
+              <>
+                <GameIntroBanner
+                  gameId="crane"
+                  title="골리앗 크레인 블록 탑재"
+                  subtitle="움직이는 선체 블록을 타이밍 맞춰 정중앙에 쌓아 올리세요."
+                  icon={<Anchor className="w-3.5 h-3.5" />}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                  <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                    <div className="text-[11px] font-black text-amber-400 mb-0.5">클릭 · Space</div>
+                    <div className="text-xs font-bold text-white">블록 투하</div>
+                    <div className="text-[11px] text-slate-300 mt-0.5">삐져나간 부분은 절단</div>
+                  </div>
+                  <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                    <div className="text-[11px] font-black text-emerald-400 mb-0.5">3연속 정밀</div>
+                    <div className="text-xs font-bold text-white">블록 폭 복원</div>
+                    <div className="text-[11px] text-slate-300 mt-0.5">줄어든 폭이 다시 넓어짐</div>
+                  </div>
+                  <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                    <div className="text-[11px] font-black text-sky-400 mb-0.5">5연속 콤보</div>
+                    <div className="text-xs font-bold text-white">피버 점수 2배</div>
+                    <div className="text-[11px] text-slate-300 mt-0.5">상층부 돌풍 방향 주의</div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center mb-3 shadow-xl shadow-amber-500/20">
+                  <Anchor className="w-6 h-6 text-slate-950 stroke-[2.5]" />
+                </div>
+                <h3 className="text-lg sm:text-xl font-black text-white mb-1 tracking-tight">
+                  선체 블록 탑재 완료
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-5 leading-relaxed tabular-nums">
+                  최종 점수 <strong className="text-amber-300">{score.toLocaleString()}점</strong> · 총 {blockCount}단 완성 · 최대 {maxCombo}콤보
+                </p>
+              </>
+            )}
+
+            <button
+              onClick={startGame}
+              className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm rounded-xl shadow-xl shadow-amber-500/25 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+            >
+              {gameState === "READY" ? <Play className="w-4 h-4 fill-current" /> : <RotateCcw className="w-4 h-4" />}
+              <span>{gameState === "READY" ? "탑재 시작" : "다시 도전"}</span>
+            </button>
           </div>
-
-          <h3 className="text-lg sm:text-xl font-black text-white mb-1 tracking-tight">
-            {gameState === "READY" ? "골리앗 크레인 블록 탑재" : "선체 블록 탑재 완료"}
-          </h3>
-
-          {gameState === "READY" ? (
-            <>
-              <p className="text-xs sm:text-sm text-slate-300 mb-4">
-                움직이는 선체 블록을 타이밍 맞춰 정중앙에 쌓아 올리세요.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                  <div className="text-[11px] font-black text-amber-400 mb-0.5">클릭 · Space</div>
-                  <div className="text-xs font-bold text-white">블록 투하</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">삐져나간 부분은 절단</div>
-                </div>
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">3연속 정밀</div>
-                  <div className="text-xs font-bold text-white">블록 폭 복원</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">줄어든 폭이 다시 넓어짐</div>
-                </div>
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                  <div className="text-[11px] font-black text-sky-400 mb-0.5">5연속 콤보</div>
-                  <div className="text-xs font-bold text-white">피버 점수 2배</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">상층부 돌풍 방향 주의</div>
-                </div>
-              </div>
-            </>
-          ) : (
-            <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-5 leading-relaxed tabular-nums">
-              최종 점수 <strong className="text-amber-300">{score.toLocaleString()}점</strong> · 총 {blockCount}단 완성 · 최대 {maxCombo}콤보
-            </p>
-          )}
-
-          <button
-            onClick={startGame}
-            className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm rounded-xl shadow-xl shadow-amber-500/25 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
-          >
-            {gameState === "READY" ? <Play className="w-4 h-4 fill-current" /> : <RotateCcw className="w-4 h-4" />}
-            <span>{gameState === "READY" ? "탑재 시작" : "다시 도전"}</span>
-          </button>
         </div>
       )}
     </div>

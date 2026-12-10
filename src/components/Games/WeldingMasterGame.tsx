@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import { Play, RotateCcw, Volume2, VolumeX, Flame, Award, AlertTriangle, ShieldCheck, CheckCircle2, ChevronRight, Info } from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import { drawAtmosphericOverlay, getSteelPattern } from "../../lib/gameGraphics";
 
 interface WeldingMasterGameProps {
   onFinish: (score: number) => void;
@@ -299,19 +301,19 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
       ctx.scale(dpr, dpr);
 
       // ---------------- RENDER STEEL PLATES & BEVEL GROOVE ----------------
-      // Dark Industrial Shipyard EH36 Steel Plates
-      ctx.fillStyle = "#1e293b"; // Dark steel
+      // Sandblasted & Brushed EH36 Shipbuilding Steel Plates
+      const steelMid = getSteelPattern(ctx, "mid");
+      const steelDark = getSteelPattern(ctx, "dark");
+      ctx.fillStyle = steelMid || "#1e293b";
       ctx.fillRect(0, 0, w, h);
 
-      // Plate mill rolling grain & blast-cleaned texture
-      ctx.strokeStyle = "rgba(71, 85, 105, 0.25)";
-      ctx.lineWidth = 1;
-      for (let y = 0; y < h; y += 22) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
+      // Subtle directional shop-lamp sheen over steel plate
+      const plateSheen = ctx.createLinearGradient(0, 0, w, h);
+      plateSheen.addColorStop(0, "rgba(226, 232, 240, 0.09)");
+      plateSheen.addColorStop(0.5, "rgba(15, 23, 42, 0.05)");
+      plateSheen.addColorStop(1, "rgba(2, 6, 23, 0.32)");
+      ctx.fillStyle = plateSheen;
+      ctx.fillRect(0, 0, w, h);
 
       // Groove Dimensions
       const grooveHalfWidth = Math.floor(posDef.targetWeaveWidth * 0.9);
@@ -322,37 +324,52 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         const gLeft = s.grooveStartX;
         const gRight = s.grooveEndX;
 
-        // Top Plate (선체 상부 후판)
-        const topGrad = ctx.createLinearGradient(0, gy - 80, 0, gy - grooveHalfWidth);
-        topGrad.addColorStop(0, "#334155");
-        topGrad.addColorStop(1, "#1e293b");
-        ctx.fillStyle = topGrad;
-        ctx.fillRect(0, 0, w, gy - grooveHalfWidth);
+        // Top & Bottom Heat-Affected Zone (HAZ) subtle dark band near bevel
+        const hazTop = ctx.createLinearGradient(0, gy - grooveHalfWidth - 26, 0, gy - grooveHalfWidth);
+        hazTop.addColorStop(0, "rgba(15, 23, 42, 0)");
+        hazTop.addColorStop(1, "rgba(59, 130, 246, 0.12)");
+        ctx.fillStyle = hazTop;
+        ctx.fillRect(gLeft - 20, gy - grooveHalfWidth - 26, gRight - gLeft + 40, 26);
 
-        // Bottom Plate (선체 하부 후판)
-        const botGrad = ctx.createLinearGradient(0, gy + grooveHalfWidth, 0, gy + 80);
-        botGrad.addColorStop(0, "#1e293b");
-        botGrad.addColorStop(1, "#334155");
-        ctx.fillStyle = botGrad;
-        ctx.fillRect(0, gy + grooveHalfWidth, w, h - (gy + grooveHalfWidth));
+        const hazBot = ctx.createLinearGradient(0, gy + grooveHalfWidth, 0, gy + grooveHalfWidth + 26);
+        hazBot.addColorStop(0, "rgba(59, 130, 246, 0.12)");
+        hazBot.addColorStop(1, "rgba(15, 23, 42, 0)");
+        ctx.fillStyle = hazBot;
+        ctx.fillRect(gLeft - 20, gy + grooveHalfWidth, gRight - gLeft + 40, 26);
 
-        // Bevel Chamfer Slopes (60° V-Groove Bevel)
-        // Upper Bevel Chamfer
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(gLeft - 20, gy - grooveHalfWidth, (gRight - gLeft) + 40, grooveHalfWidth);
-        // Lower Bevel Chamfer
-        ctx.fillStyle = "#090d16";
-        ctx.fillRect(gLeft - 20, gy, (gRight - gLeft) + 40, grooveHalfWidth);
+        // 60° Machined V-Groove Bevel Chamfer Slopes (realistic metallic light catch)
+        const upperBevel = ctx.createLinearGradient(0, gy - grooveHalfWidth, 0, gy);
+        upperBevel.addColorStop(0, "#64748b");
+        upperBevel.addColorStop(0.22, "#334155");
+        upperBevel.addColorStop(1, "#0f172a");
+        ctx.fillStyle = upperBevel;
+        ctx.fillRect(gLeft - 20, gy - grooveHalfWidth, gRight - gLeft + 40, grooveHalfWidth);
 
-        // Ceramic Backing Strip / Root Gap (루트 간격 4mm & 백킹재)
-        ctx.fillStyle = "#e2e8f0"; // Ceramic white backing strip
-        ctx.fillRect(gLeft - 20, gy - 3, (gRight - gLeft) + 40, 6);
-        ctx.fillStyle = "#020617"; // Root gap opening
-        ctx.fillRect(gLeft - 20, gy - 1.5, (gRight - gLeft) + 40, 3);
+        const lowerBevel = ctx.createLinearGradient(0, gy, 0, gy + grooveHalfWidth);
+        lowerBevel.addColorStop(0, "#090f1a");
+        lowerBevel.addColorStop(0.75, "#1e293b");
+        lowerBevel.addColorStop(1, "#475569");
+        ctx.fillStyle = lowerBevel;
+        ctx.fillRect(gLeft - 20, gy, gRight - gLeft + 40, grooveHalfWidth);
 
-        // Groove Boundaries (Bevel Toes)
-        ctx.strokeStyle = "#475569";
-        ctx.lineWidth = 1.5;
+        // Ceramic Backing Strip / Root Gap (루트 간격 4mm & 세라믹 백킹재)
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillRect(gLeft - 20, gy - 3.5, gRight - gLeft + 40, 7);
+        // Ceramic tile joints
+        ctx.strokeStyle = "rgba(100, 116, 139, 0.55)";
+        ctx.lineWidth = 1;
+        for (let cx = gLeft - 10; cx < gRight + 20; cx += 24) {
+          ctx.beginPath();
+          ctx.moveTo(cx, gy - 3.5);
+          ctx.lineTo(cx, gy + 3.5);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#020617";
+        ctx.fillRect(gLeft - 20, gy - 1.5, gRight - gLeft + 40, 3);
+
+        // Bright ground-steel bevel toe edges
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(gLeft - 20, gy - grooveHalfWidth);
         ctx.lineTo(gRight + 20, gy - grooveHalfWidth);
@@ -362,16 +379,16 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
 
         // 2G Horizontal Asymmetry Guide Notice
         if (posDef.id === "2g") {
-          ctx.fillStyle = "#f59e0b";
+          ctx.fillStyle = "#fbbf24";
           ctx.font = getGameCanvasFont(10, "bold");
           ctx.textAlign = "left";
-          ctx.fillText("▲ 상단 베벨 (0.25초 정지: 언더컷 방지)", gLeft, gy - grooveHalfWidth - 8);
-          ctx.fillStyle = "#94a3b8";
+          ctx.fillText("▲ 상단 베벨 (0.25초 정지: 언더컷 방지)", gLeft, gy - grooveHalfWidth - 9);
+          ctx.fillStyle = "#cbd5e1";
           ctx.fillText("▼ 하단 베벨 (빠른 통과: 쇳물 처짐 방지)", gLeft, gy + grooveHalfWidth + 16);
         }
 
         // Weaving Ghost Guide Track
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
@@ -386,29 +403,38 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
       } else {
         // VERTICAL GROOVE (3G 수직 상진)
         const gx = s.grooveCenterX;
-        const gBottom = s.grooveStartY; // Start at bottom
-        const gTop = s.grooveEndY; // End at top
+        const gBottom = s.grooveStartY;
+        const gTop = s.grooveEndY;
 
-        // Left Plate
-        ctx.fillStyle = "#334155";
+        ctx.fillStyle = steelDark || "#1e293b";
         ctx.fillRect(0, 0, gx - grooveHalfWidth, h);
-        // Right Plate
-        ctx.fillStyle = "#334155";
+        ctx.fillStyle = steelMid || "#334155";
         ctx.fillRect(gx + grooveHalfWidth, 0, w - (gx + grooveHalfWidth), h);
 
-        // Bevel Chamfer (V-groove center)
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(gx - grooveHalfWidth, gTop - 20, grooveHalfWidth * 2, (gBottom - gTop) + 40);
+        // Left & Right 60° Bevel Chamfer Slopes
+        const leftBevel = ctx.createLinearGradient(gx - grooveHalfWidth, 0, gx, 0);
+        leftBevel.addColorStop(0, "#64748b");
+        leftBevel.addColorStop(0.28, "#334155");
+        leftBevel.addColorStop(1, "#0f172a");
+        ctx.fillStyle = leftBevel;
+        ctx.fillRect(gx - grooveHalfWidth, gTop - 20, grooveHalfWidth, gBottom - gTop + 40);
+
+        const rightBevel = ctx.createLinearGradient(gx, 0, gx + grooveHalfWidth, 0);
+        rightBevel.addColorStop(0, "#090f1a");
+        rightBevel.addColorStop(0.72, "#1e293b");
+        rightBevel.addColorStop(1, "#475569");
+        ctx.fillStyle = rightBevel;
+        ctx.fillRect(gx, gTop - 20, grooveHalfWidth, gBottom - gTop + 40);
 
         // Ceramic Backing Strip
         ctx.fillStyle = "#e2e8f0";
-        ctx.fillRect(gx - 3, gTop - 20, 6, (gBottom - gTop) + 40);
+        ctx.fillRect(gx - 3.5, gTop - 20, 7, gBottom - gTop + 40);
         ctx.fillStyle = "#020617";
-        ctx.fillRect(gx - 1.5, gTop - 20, 3, (gBottom - gTop) + 40);
+        ctx.fillRect(gx - 1.5, gTop - 20, 3, gBottom - gTop + 40);
 
-        // Bevel Toe Lines
-        ctx.strokeStyle = "#475569";
-        ctx.lineWidth = 1.5;
+        // Machined Bevel Toe Edges
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(gx - grooveHalfWidth, gTop - 20);
         ctx.lineTo(gx - grooveHalfWidth, gBottom + 20);
@@ -417,7 +443,7 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         ctx.stroke();
 
         // 3G Triangle Weave Guide Overlay
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.34)";
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
@@ -431,7 +457,7 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         ctx.setLineDash([]);
 
         // Side Pause Labels
-        ctx.fillStyle = "#f59e0b";
+        ctx.fillStyle = "#fbbf24";
         ctx.font = getGameCanvasFont(9, "bold");
         ctx.textAlign = "right";
         ctx.fillText("좌측 0.3s 정지 ◀", gx - grooveHalfWidth - 6, gBottom - 30);
@@ -439,23 +465,48 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         ctx.fillText("▶ 우측 0.3s 정지", gx + grooveHalfWidth + 6, gBottom - 30);
       }
 
-      // ---------------- RENDER SOLIDIFIED WELD BEADS ----------------
+      // ---------------- RENDER SOLIDIFIED WELD BEADS (FISH-SCALE & COOLING HEAT) ----------------
       s.beads.forEach((b) => {
-        const grad = ctx.createRadialGradient(b.x, b.y, 2, b.x, b.y, b.width);
-        if (b.quality > 0.8) {
+        const ageSec = (now - b.createdAt) / 1000;
+        const heat = Math.max(0, 1 - ageSec / 2.8); // cools from glowing molten orange to silver-gold steel
+
+        // Subtle heat-affected iridescent oxidation rim (HAZ)
+        ctx.fillStyle = b.quality > 0.8 ? "rgba(59, 130, 246, 0.14)" : "rgba(15, 23, 42, 0.25)";
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.width * 1.18, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3D metallic solidified ripple bead ("dime stack")
+        const grad = ctx.createRadialGradient(
+          b.x - b.width * 0.26,
+          b.y - b.width * 0.26,
+          1.5,
+          b.x,
+          b.y,
+          b.width
+        );
+        if (heat > 0.2) {
+          // Freshly deposited glowing cooling weld metal
           grad.addColorStop(0, "#fffbeb");
-          grad.addColorStop(0.3, "#fde68a");
-          grad.addColorStop(0.7, "#d97706");
-          grad.addColorStop(1, "#361602");
-        } else if (b.quality > 0.5) {
-          grad.addColorStop(0, "#fef3c7");
-          grad.addColorStop(0.4, "#f59e0b");
-          grad.addColorStop(0.8, "#b45309");
+          grad.addColorStop(0.28, heat > 0.6 ? "#fde047" : "#fbbf24");
+          grad.addColorStop(0.65, heat > 0.6 ? "#ea580c" : "#b45309");
+          grad.addColorStop(1, "#271207");
+        } else if (b.quality > 0.8) {
+          // Cooled clean silver-bronze shipyard weld bead
+          grad.addColorStop(0, "#f8fafc");
+          grad.addColorStop(0.32, "#cbd5e1");
+          grad.addColorStop(0.72, "#64748b");
           grad.addColorStop(1, "#1e293b");
-        } else {
-          grad.addColorStop(0, "#94a3b8");
-          grad.addColorStop(0.5, "#475569");
+        } else if (b.quality > 0.5) {
+          grad.addColorStop(0, "#e2e8f0");
+          grad.addColorStop(0.45, "#94a3b8");
+          grad.addColorStop(0.82, "#475569");
           grad.addColorStop(1, "#0f172a");
+        } else {
+          // Slag / undercut rough bead
+          grad.addColorStop(0, "#94a3b8");
+          grad.addColorStop(0.5, "#334155");
+          grad.addColorStop(1, "#020617");
         }
 
         ctx.fillStyle = grad;
@@ -463,9 +514,11 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
         ctx.arc(b.x, b.y, b.width, 0, Math.PI * 2);
         ctx.fill();
 
-        // Ripple metallic rim
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
-        ctx.lineWidth = 1;
+        // Crescent fish-scale specular highlight ridge
+        ctx.strokeStyle = heat > 0.35 ? "rgba(254, 240, 138, 0.65)" : "rgba(255, 255, 255, 0.36)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.width * 0.72, isVert ? 0.25 : -0.9, isVert ? Math.PI - 0.25 : 0.9);
         ctx.stroke();
       });
 
@@ -621,42 +674,111 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
           });
         }
 
-        // Render Active Molten Puddle (용융지) & Electric Arc
-        const arcGrad = ctx.createRadialGradient(tx, ty, 3, tx, ty, 28);
-        arcGrad.addColorStop(0, "rgba(255, 255, 255, 1)");
-        arcGrad.addColorStop(0.2, "rgba(103, 232, 249, 0.95)");
-        arcGrad.addColorStop(0.5, "rgba(245, 158, 11, 0.6)");
-        arcGrad.addColorStop(1, "rgba(220, 38, 38, 0)");
+        // Render Active Molten Puddle, Electric Arc Bloom & Realistic MIG Welding Torch
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        // Wide ambient cyan-blue arc illumination onto steel plates
+        const roomGlow = ctx.createRadialGradient(tx, ty, 6, tx, ty, 125);
+        roomGlow.addColorStop(0, "rgba(186, 230, 253, 0.42)");
+        roomGlow.addColorStop(0.35, "rgba(56, 189, 248, 0.18)");
+        roomGlow.addColorStop(0.7, "rgba(249, 115, 22, 0.08)");
+        roomGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = roomGlow;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 125, 0, Math.PI * 2);
+        ctx.fill();
 
+        // Intense Molten Puddle & Flickering Electric Arc
+        const flicker = 0.9 + Math.random() * 0.25;
+        const arcGrad = ctx.createRadialGradient(tx, ty, 2, tx, ty, 36 * flicker);
+        arcGrad.addColorStop(0, "rgba(255, 255, 255, 1)");
+        arcGrad.addColorStop(0.18, "rgba(186, 230, 253, 0.95)");
+        arcGrad.addColorStop(0.45, "rgba(251, 191, 36, 0.65)");
+        arcGrad.addColorStop(1, "rgba(220, 38, 38, 0)");
         ctx.fillStyle = arcGrad;
         ctx.beginPath();
-        ctx.arc(tx, ty, 30, 0, Math.PI * 2);
+        ctx.arc(tx, ty, 36 * flicker, 0, Math.PI * 2);
         ctx.fill();
 
-        // Intense Arc Core
+        // Blinding white arc core + sharp star-glint
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(tx, ty, 6, 0, Math.PI * 2);
+        ctx.arc(tx, ty, 6.5 * flicker, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = "rgba(224, 242, 254, 0.85)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tx - 16 * flicker, ty);
+        ctx.lineTo(tx + 16 * flicker, ty);
+        ctx.moveTo(tx, ty - 16 * flicker);
+        ctx.lineTo(tx, ty + 16 * flicker);
+        ctx.stroke();
+        ctx.restore();
+
+        // Angled Industrial CO2/FCAW Welding Torch Nozzle
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(-0.55);
+        // Copper nozzle shroud
+        const nozGrad = ctx.createLinearGradient(6, -7, 26, 7);
+        nozGrad.addColorStop(0, "#fbbf24");
+        nozGrad.addColorStop(0.5, "#b45309");
+        nozGrad.addColorStop(1, "#451a03");
+        ctx.fillStyle = nozGrad;
+        ctx.beginPath();
+        ctx.moveTo(5, -5);
+        ctx.lineTo(24, -8);
+        ctx.lineTo(24, 8);
+        ctx.lineTo(5, 5);
+        ctx.closePath();
+        ctx.fill();
+        // Insulated swan-neck handle
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(24, -7, 36, 14);
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(24, -7, 36, 14);
+        ctx.fillStyle = "#f97316";
+        ctx.fillRect(28, -5, 8, 10);
+        ctx.restore();
       }
 
-      // ---------------- RENDER SPARKS ----------------
+      // ---------------- RENDER STREAKED ADDITIVE WELDING SPARKS ----------------
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
       for (let i = s.sparks.length - 1; i >= 0; i--) {
         const p = s.sparks[i];
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        p.life -= dt * 1.8;
+        p.vy += 290 * dt; // gravity arc on sparks
+        p.vx *= Math.pow(0.96, dt * 60);
+        p.life -= dt * 1.65;
         if (p.life <= 0) {
           s.sparks.splice(i, 1);
         } else {
-          ctx.fillStyle = p.color;
-          ctx.globalAlpha = Math.max(0, p.life);
+          const alpha = Math.min(1, p.life * 1.4);
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 3.2;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035);
+          ctx.stroke();
+
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.016, p.y - p.vy * 0.016);
+          ctx.stroke();
         }
       }
+      ctx.restore();
+
+      // Subtle industrial workshop vignette
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.3 });
 
       ctx.restore();
       animId = requestAnimationFrame(render);
@@ -830,42 +952,43 @@ export default function WeldingMasterGame({ onFinish }: WeldingMasterGameProps) 
 
         {/* START OVERLAY */}
         {!isPlaying && !stageComplete && !gameOver && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20 animate-in fade-in duration-200">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center mb-3 text-amber-400 shadow-md">
-              <Flame className="w-6 h-6" />
-            </div>
-            <h2 className="text-lg sm:text-xl font-black text-white mb-1">
-              {posDef.code} 그루브 아크 용접
-            </h2>
-            <p className="text-slate-300 text-xs sm:text-sm mb-4">
-              홈 안쪽을 좌우로 지그재그 채우며 끝까지 용접하세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 animate-in fade-in duration-200 overflow-y-auto">
+            <GameIntroBackdrop gameId="welding" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-amber-400 mb-0.5">마우스 · 터치 드래그</div>
-                <div className="text-xs font-bold text-white">아크 점화 & 진행</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">누른 상태로 홈 따라 이동</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-sky-400 mb-0.5">좌우 지그재그 위빙</div>
-                <div className="text-xs font-bold text-white">양쪽 벽면까지 채우기</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">직선으로만 가면 충진 부족</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">합격 기준</div>
-                <div className="text-xs font-bold text-white">진행 92% + 충진 75%</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">현재 자세: {posDef.technique}</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="welding"
+                title={`${posDef.code} 그루브 아크 용접`}
+                subtitle="홈 안쪽을 좌우로 지그재그 채우며 끝까지 용접하세요."
+                icon={<Flame className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={() => startPosition(activeStageIdx)}
-              className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-slate-950" />
-              {posDef.code} 용접 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-amber-400 mb-0.5">마우스 · 터치 드래그</div>
+                  <div className="text-xs font-bold text-white">아크 점화 & 진행</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">누른 상태로 홈 따라 이동</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-sky-400 mb-0.5">좌우 지그재그 위빙</div>
+                  <div className="text-xs font-bold text-white">양쪽 벽면까지 채우기</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">직선으로만 가면 충진 부족</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">합격 기준</div>
+                  <div className="text-xs font-bold text-white">진행 92% + 충진 75%</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">현재 자세: {posDef.technique}</div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => startPosition(activeStageIdx)}
+                className="px-7 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-sm rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-slate-950" />
+                {posDef.code} 용접 시작
+              </button>
+            </div>
           </div>
         )}
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import {
   Play,
   RotateCcw,
@@ -20,6 +21,13 @@ import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
 import { CanvasFXManager, setupHiDPICanvas } from "../../lib/gameEffects";
+import {
+  drawAtmosphericOverlay,
+  drawDetailedShipTopDown,
+  drawDetailedTugboat,
+  drawOceanSurface,
+  getConcretePattern,
+} from "../../lib/gameGraphics";
 
 interface TugboatPilotGameProps {
   onFinish: (score: number) => void;
@@ -594,47 +602,90 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
       const shake = fx.getShakeOffset();
       ctx.translate(shake.x, shake.y);
 
-      // Sea background
-      const seaGrad = ctx.createLinearGradient(0, 0, 0, h);
-      seaGrad.addColorStop(0, "#082f49");
-      seaGrad.addColorStop(0.55, "#0369a1");
-      seaGrad.addColorStop(1, "#0284c7");
-      ctx.fillStyle = seaGrad;
-      ctx.fillRect(-10, -10, w + 20, h + 20);
+      // Harbor Basin Layered Water with Caustics & Swell Reflections
+      drawOceanSurface(ctx, w, h, now * 0.001, {
+        scrollX: now * 0.015,
+        style: "harbor",
+        waveAmp: 0.75,
+      });
 
-      // Gentle animated current arrows
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = 1.5;
+      // Gentle animated harbor cross-current flow chevrons
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.16)";
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
       const driftShift = (now * 0.025) % 90;
       for (let cy = s.dockGateY + 45; cy < h - 20; cy += 70) {
         const ax = midX - 90 + driftShift;
         ctx.beginPath();
         ctx.moveTo(ax, cy);
         ctx.lineTo(ax + 38, cy);
-        ctx.lineTo(ax + 31, cy - 4);
+        ctx.lineTo(ax + 31, cy - 4.5);
+        ctx.moveTo(ax + 38, cy);
+        ctx.lineTo(ax + 31, cy + 4.5);
         ctx.stroke();
       }
 
-      // Harbor Quays
-      ctx.fillStyle = "#1e293b";
+      // Textured Concrete Harbor Quays with Crane Rails, Fenders & Bollards
+      const concretePat = getConcretePattern(ctx, "dark");
+      ctx.fillStyle = concretePat || "#1e293b";
       ctx.fillRect(0, 0, quayW, h);
       ctx.fillRect(w - quayW, 0, quayW, h);
 
-      ctx.fillStyle = "#f59e0b";
+      // Quay edge bevel shadow & steel crane rail tracks
+      ctx.fillStyle = "rgba(2, 6, 23, 0.45)";
+      ctx.fillRect(quayW, 0, 6, h);
+      ctx.fillRect(w - quayW - 6, 0, 6, h);
+
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(quayW - 14, 0);
+      ctx.lineTo(quayW - 14, h);
+      ctx.moveTo(w - quayW + 14, 0);
+      ctx.lineTo(w - quayW + 14, h);
+      ctx.stroke();
+
+      // Rubber dock fenders & yellow mooring bollards along both quays
       for (let y = 26; y < h; y += 44) {
-        ctx.fillRect(quayW - 7, y, 7, 12);
-        ctx.fillRect(w - quayW, y, 7, 12);
+        // Black rubber fender blocks
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(quayW - 6, y, 7, 16);
+        ctx.fillRect(w - quayW - 1, y, 7, 16);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(quayW - 6, y + 3, 2, 10);
+        ctx.fillRect(w - quayW + 4, y + 3, 2, 10);
+
+        // Cast-iron bollard cap
+        ctx.fillStyle = "#475569";
+        ctx.beginPath();
+        ctx.arc(quayW - 22, y + 8, 4, 0, Math.PI * 2);
+        ctx.arc(w - quayW + 22, y + 8, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.arc(quayW - 22, y + 8, 2, 0, Math.PI * 2);
+        ctx.arc(w - quayW + 22, y + 8, 2, 0, Math.PI * 2);
+        ctx.fill();
       }
 
-      // Target Dock Slip
+      // Target Drydock Slip Basin
       const gateW = Math.min(88, (w - quayW * 2) * 0.28);
       const dockDepth = s.dockGateY;
 
-      ctx.fillStyle = "#032b43";
+      const slipGrad = ctx.createLinearGradient(0, 0, 0, dockDepth);
+      slipGrad.addColorStop(0, "#021829");
+      slipGrad.addColorStop(1, "#062c47");
+      ctx.fillStyle = slipGrad;
       ctx.fillRect(midX - gateW, 0, gateW * 2, dockDepth);
 
-      ctx.fillStyle = "#334155";
-      ctx.fillRect(midX - gateW - 18, 0, gateW * 2 + 36, 18);
+      // Stepped concrete drydock walls & headwall caisson
+      ctx.fillStyle = concretePat || "#334155";
+      ctx.fillRect(midX - gateW - 18, 0, 18, dockDepth);
+      ctx.fillRect(midX + gateW, 0, 18, dockDepth);
+      ctx.fillRect(midX - gateW - 18, 0, gateW * 2 + 36, 20);
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.28)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(midX - gateW, 20, gateW * 2, dockDepth - 20);
 
       // Live 3-Condition Dock Readiness
       const curAngleDeg = Math.abs((s.ship.angle * 180) / Math.PI);
@@ -705,75 +756,76 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
       }
       ctx.globalAlpha = 1;
 
-      // Render Ship (VLCC)
+      // Render High-Detail HD Hyundai Samho VLCC Supertanker
       ctx.save();
       ctx.translate(s.ship.x, s.ship.y);
       ctx.rotate(s.ship.angle);
 
-      ctx.fillStyle = "rgba(0,0,0,0.3)";
-      ctx.fillRect(-s.ship.w / 2 + 4, -s.ship.h / 2 + 4, s.ship.w, s.ship.h);
+      drawDetailedShipTopDown(ctx, {
+        length: s.ship.h,
+        beam: s.ship.w,
+        type: "vlcc",
+        hullColor: "#2e1024",
+        deckColor: "#7c2d12",
+        time: now * 0.001,
+        speedRatio: Math.min(0.85, Math.hypot(s.ship.vx, s.ship.vy) * 0.35 + 0.08),
+      });
 
-      ctx.fillStyle = "#831843";
-      ctx.beginPath();
-      ctx.moveTo(0, -s.ship.h / 2);
-      ctx.lineTo(s.ship.w / 2, -s.ship.h / 2 + 28);
-      ctx.lineTo(s.ship.w / 2, s.ship.h / 2 - 14);
-      ctx.lineTo(s.ship.w / 2 - 9, s.ship.h / 2);
-      ctx.lineTo(-s.ship.w / 2 + 9, s.ship.h / 2);
-      ctx.lineTo(-s.ship.w / 2, s.ship.h / 2 - 14);
-      ctx.lineTo(-s.ship.w / 2, -s.ship.h / 2 + 28);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "#f43f5e";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Deck & Tanks
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(-s.ship.w / 2 + 5, -s.ship.h / 2 + 32, s.ship.w - 10, s.ship.h - 60);
-      ctx.fillStyle = "#cbd5e1";
-      for (let ty = -s.ship.h / 2 + 48; ty < s.ship.h / 2 - 36; ty += 26) {
-        ctx.beginPath();
-        ctx.arc(0, ty, 7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Bridge
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(-s.ship.w / 2 + 6, s.ship.h / 2 - 28, s.ship.w - 12, 16);
-      ctx.fillStyle = "#0284c7";
-      ctx.fillRect(-s.ship.w / 2 + 8, s.ship.h / 2 - 25, s.ship.w - 16, 5);
-
-      // Bow & Stern Bitts
-      ctx.fillStyle = "#f97316";
+      // Bow & Stern Glowing Tow-Line Fairlead Bitts
+      ctx.fillStyle = "#fb923c";
       ctx.beginPath();
       ctx.arc(0, -s.ship.h / 2 + 8, 5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "#fff7ed";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
       ctx.arc(0, s.ship.h / 2 - 8, 5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
 
       ctx.restore();
 
-      // Towlines (Hawsers)
+      // Braided Marine Towlines (Hawsers) with Tension Glow
       const bowWorldX = s.ship.x + Math.sin(s.ship.angle) * (s.ship.h / 2 - 6);
       const bowWorldY = s.ship.y - Math.cos(s.ship.angle) * (s.ship.h / 2 - 6);
       const sternWorldX = s.ship.x - Math.sin(s.ship.angle) * (s.ship.h / 2 - 6);
       const sternWorldY = s.ship.y + Math.cos(s.ship.angle) * (s.ship.h / 2 - 6);
 
       const drawHawser = (x1: number, y1: number, x2: number, y2: number, tension: number) => {
-        const col = tension > 85 ? "#ef4444" : tension > 45 ? "#f59e0b" : "#34d399";
+        const col = tension > 85 ? "#ef4444" : tension > 45 ? "#fbbf24" : "#34d399";
         ctx.save();
-        ctx.strokeStyle = col;
-        ctx.lineWidth = Math.max(2, 2 + tension / 45);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        if (tension < 12) {
-          ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + 7, x2, y2);
-        } else {
-          ctx.lineTo(x2, y2);
+        ctx.lineCap = "round";
+        const drawCurve = () => {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          if (tension < 12) {
+            ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + 7, x2, y2);
+          } else {
+            ctx.lineTo(x2, y2);
+          }
+        };
+        // Shadow & outer tension halo
+        if (tension > 65) {
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = tension > 85 ? "rgba(239, 68, 68, 0.45)" : "rgba(251, 191, 36, 0.25)";
+          ctx.lineWidth = 8;
+          drawCurve();
+          ctx.stroke();
+          ctx.globalCompositeOperation = "source-over";
         }
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = Math.max(4, 3.8 + tension / 45);
+        drawCurve();
+        ctx.stroke();
+
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(2, 2 + tension / 50);
+        drawCurve();
         ctx.stroke();
         ctx.restore();
       };
@@ -781,7 +833,7 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
       drawHawser(s.tugBow.x, s.tugBow.y, bowWorldX, bowWorldY, s.tugBow.tension);
       drawHawser(s.tugStern.x, s.tugStern.y, sternWorldX, sternWorldY, s.tugStern.tension);
 
-      // Render Both Tugboats
+      // Render Detailed Harbour Azimuth Tugboats
       const renderTug = (tug: Tugboat, isSelected: boolean) => {
         ctx.save();
         ctx.translate(tug.x, tug.y);
@@ -791,41 +843,39 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
           ctx.lineWidth = 2.2;
           ctx.setLineDash([5, 3]);
           ctx.beginPath();
-          ctx.arc(0, 0, 28 + Math.sin(now * 0.009) * 2.5, 0, Math.PI * 2);
+          ctx.arc(0, 0, 29 + Math.sin(now * 0.009) * 2.5, 0, Math.PI * 2);
           ctx.stroke();
           ctx.setLineDash([]);
 
+          ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+          ctx.beginPath();
+          ctx.roundRect(-42, -45, 84, 17, 5);
+          ctx.fill();
           ctx.fillStyle = "#fde047";
-          ctx.font = getGameCanvasFont(10, "black");
+          ctx.font = getGameCanvasFont(9.5, "black");
           ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(`▼ ${tug.name} 조종중`, 0, -24);
+          ctx.textBaseline = "middle";
+          ctx.fillText(`▼ ${tug.name} 조종중`, 0, -36.5);
         }
 
         ctx.rotate(tug.angle + Math.PI / 2);
 
-        ctx.fillStyle = tug.color;
-        ctx.beginPath();
-        ctx.moveTo(0, -tug.h / 2);
-        ctx.lineTo(tug.w / 2, -tug.h / 2 + 10);
-        ctx.lineTo(tug.w / 2, tug.h / 2 - 6);
-        ctx.lineTo(tug.w / 2 - 5, tug.h / 2);
-        ctx.lineTo(-tug.w / 2 + 5, tug.h / 2);
-        ctx.lineTo(-tug.w / 2, tug.h / 2 - 6);
-        ctx.lineTo(-tug.w / 2, -tug.h / 2 + 10);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = isSelected ? "#fef08a" : "#0f172a";
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        drawDetailedTugboat(ctx, {
+          length: tug.h + 4,
+          beam: tug.w + 2,
+          accentColor: tug.color,
+          thrust: Math.min(1, Math.hypot(tug.vx, tug.vy) * 0.16 + (isSelected ? 0.28 : 0.1)),
+          time: now * 0.001,
+        });
 
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(-tug.w / 2 + 4, -tug.h / 2 + 12, tug.w - 8, 14);
-        ctx.fillStyle = "#0f172a";
-        ctx.font = getGameCanvasFont(9, "black");
+        // Crisp tug ID marker on cabin roof
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fillRect(-10, -5, 20, 11);
+        ctx.fillStyle = isSelected ? "#fde047" : "#f8fafc";
+        ctx.font = getGameCanvasFont(8, "black");
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(tug.name, 0, -tug.h / 2 + 19);
+        ctx.fillText(tug.name.replace(/[^0-9]/g, "") || "T", 0, 0.5);
 
         ctx.restore();
       };
@@ -833,6 +883,8 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
       const currentActive = activeTugRef.current;
       renderTug(s.tugBow, currentActive === "BOW");
       renderTug(s.tugStern, currentActive === "STERN");
+
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.25 });
 
       fx.renderWorldFX(ctx);
       fx.renderScreenFX(ctx, w, h);
@@ -929,40 +981,43 @@ export default function TugboatPilotGame({ onFinish }: TugboatPilotGameProps) {
 
         {/* Crisp 3-Step READY Overlay */}
         {gameState === "READY" && (
-          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-2.5 text-sky-400">
-              <Ship className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">영암호 예인선 파일럿</h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              예인선 2대를 번갈아 조종해 대형 선박을 상단 도크에 안전하게 접안하세요.
-            </p>
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto">
+            <GameIntroBackdrop gameId="tugboat" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-amber-400 mb-0.5">[1] / [2] / [Tab]</div>
-                <div className="text-xs font-bold text-white">예인선 개별 선택</div>
-                <div className="text-[11px] text-slate-400">화면 예인선 클릭도 가능</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-sky-400 mb-0.5">[↑↓←→] / WASD</div>
-                <div className="text-xs font-bold text-white">누른 방향으로 즉시 견인</div>
-                <div className="text-[11px] text-slate-400">Space 부스트 강력 견인</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">도크 안착 조건</div>
-                <div className="text-xs font-bold text-white">상단 3개 체크 녹색</div>
-                <div className="text-[11px] text-slate-400">중앙 · ±8° · 1.1kts 이하</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="tugboat"
+                title="영암호 예인선 파일럿"
+                subtitle="예인선 2대를 번갈아 조종해 대형 선박을 상단 도크에 안전하게 접안하세요."
+                icon={<Ship className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              예인 작전 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-amber-400 mb-0.5">[1] / [2] / [Tab]</div>
+                  <div className="text-xs font-bold text-white">예인선 개별 선택</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">화면 예인선 클릭도 가능</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-sky-400 mb-0.5">[↑↓←→] / WASD</div>
+                  <div className="text-xs font-bold text-white">누른 방향으로 즉시 견인</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">Space 부스트 강력 견인</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">도크 안착 조건</div>
+                  <div className="text-xs font-bold text-white">상단 3개 체크 녹색</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">중앙 · ±8° · 1.1kts 이하</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                예인 작전 시작
+              </button>
+            </div>
           </div>
         )}
 

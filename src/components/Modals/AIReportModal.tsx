@@ -519,7 +519,11 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   rows={2}
                   value={customContext}
                   onChange={(e) => setCustomContext(e.target.value)}
-                  placeholder="예: 협력사 간담회 결과 보고 강조, 익일 임원 보고 준비 사항 포함"
+                  placeholder={
+                    reportType === "weekly"
+                      ? "예: 협력사 간담회 결과 강조, 차주 임원 보고 준비 사항 포함"
+                      : "예: 협력사 간담회 결과 강조, 익일 주요 회의 준비 사항 포함"
+                  }
                   className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:border-[#007AFF] focus:outline-none resize-none"
                 />
               </div>
@@ -891,7 +895,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     결재란·성과 요약·진행완료/진행예정 표·후속 계획이 포함된 공식 보고서 초안을 AI가 작성합니다.
                   </p>
 
-                  <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-6 text-left">
+                  <div className="grid grid-cols-3 gap-3 max-w-md mx-auto mb-6 text-center">
                     <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
                       <div className="text-[11px] font-semibold text-slate-500">전체 대상</div>
                       <div className="text-[20px] font-bold text-slate-900 tabular-nums mt-0.5">
@@ -972,7 +976,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   {/* 1. Executive Summary & Highlights */}
                   <div className="space-y-3">
                     <label className="block text-[13px] font-bold text-[#0A2540]">
-                      1. 종합 요약 (Executive Summary)
+                      1. {draft.reportType === "weekly" ? "금주 종합 요약 (Weekly Summary)" : "금일 핵심 요약 (Daily Summary)"}
                     </label>
                     <textarea
                       rows={3}
@@ -1026,80 +1030,80 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                     </div>
                   </div>
 
-                  {/* 2. Completed Tasks */}
+                  {/* 2. Period Tasks (Completed + Planned Unified) */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-200">
                     <label className="block text-[13px] font-bold text-[#0A2540]">
-                      2. 진행완료 업무 실적 ({draft.completedTasks.length}건)
+                      2. {draft.reportType === "weekly" ? "금주 업무 추진 현황" : "금일 업무 현황"} ({draft.completedTasks.length + draft.inProgressTasks.length}건)
                     </label>
-                    <input
-                      type="text"
-                      value={draft.completedOverview}
-                      onChange={(e) =>
-                        updateDraftField("completedOverview", e.target.value)
-                      }
-                      placeholder="진행완료 업무 총평"
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[12.5px] text-slate-900"
-                    />
-                    {draft.completedTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5"
-                      >
-                        <div className="text-[12px] font-bold text-slate-800">
-                          [{t.teamName}] {t.title} · {t.assignee}
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={t.aiSummary || t.description}
-                          onChange={(e) =>
-                            updateTaskSummary("completedTasks", t.id, e.target.value)
-                          }
-                          className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-[12.5px] text-slate-800"
-                        />
+                    {draft.completedTasks.length === 0 && draft.inProgressTasks.length === 0 ? (
+                      <div className="text-[12px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5">
+                        등록된 업무 없음
                       </div>
-                    ))}
+                    ) : (
+                      <>
+                        {draft.completedTasks.map((t) => (
+                          <div
+                            key={t.id}
+                            className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-3 space-y-1.5"
+                          >
+                            <div className="text-[12px] font-bold text-slate-800 flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 text-[10.5px] font-bold bg-emerald-100 text-emerald-700 rounded">
+                                진행완료
+                              </span>
+                              <span>
+                                [{t.teamName}] {t.title} · {t.assignee}
+                              </span>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={t.aiSummary || t.description}
+                              onChange={(e) =>
+                                updateTaskSummary("completedTasks", t.id, e.target.value)
+                              }
+                              className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-[12.5px] text-slate-800"
+                            />
+                          </div>
+                        ))}
+                        {draft.inProgressTasks.map((t) => (
+                          <div
+                            key={t.id}
+                            className="bg-blue-50/35 border border-blue-200 rounded-lg p-3 space-y-1.5"
+                          >
+                            <div className="text-[12px] font-bold text-slate-800 flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 text-[10.5px] font-bold bg-blue-100 text-blue-700 rounded">
+                                진행예정
+                              </span>
+                              <span>
+                                [{t.teamName}] {t.title} · {t.assignee}
+                              </span>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={t.aiSummary || t.description}
+                              onChange={(e) =>
+                                updateTaskSummary("inProgressTasks", t.id, e.target.value)
+                              }
+                              className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-[12.5px] text-slate-800"
+                            />
+                          </div>
+                        ))}
+                      </>
+                    )}
                   </div>
 
-                  {/* 3. Planned Tasks */}
-                  <div className="space-y-2.5 pt-3 border-t border-slate-200">
-                    <label className="block text-[13px] font-bold text-[#0A2540]">
-                      3. 진행예정 업무 현황 ({draft.inProgressTasks.length}건)
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.inProgressOverview}
-                      onChange={(e) =>
-                        updateDraftField("inProgressOverview", e.target.value)
-                      }
-                      placeholder="진행예정 업무 총평"
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-[12.5px] text-slate-900"
-                    />
-                    {draft.inProgressTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5"
-                      >
-                        <div className="text-[12px] font-bold text-slate-800">
-                          [{t.teamName}] {t.title} · {t.assignee}
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={t.aiSummary || t.description}
-                          onChange={(e) =>
-                            updateTaskSummary("inProgressTasks", t.id, e.target.value)
-                          }
-                          className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-[12.5px] text-slate-800"
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* 5. Follow-Ups */}
+                  {/* Optional Issues & Cooperation Requests */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-200">
                     <div className="flex items-center justify-between">
-                      <label className="block text-[13px] font-bold text-[#0A2540]">
-                        주요 이슈 · 협조 요청 및 향후 추진 계획
-                      </label>
+                      <div>
+                        <label className="block text-[13px] font-bold text-[#0A2540]">
+                          {draft.reportType === "weekly"
+                            ? "주요 이슈 및 협조 요청"
+                            : "특이사항 및 협조 요청"}
+                        </label>
+                        <p className="text-[11px] text-slate-500">
+                          실제 이슈·협조 사항이 있을 때만 보고서에 표시됩니다 (없으면 생략)
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
@@ -1173,7 +1177,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   {/* Closing Note */}
                   <div className="space-y-1.5 pt-3 border-t border-slate-200">
                     <label className="block text-[13px] font-bold text-[#0A2540]">
-                      종합 의견
+                      {draft.reportType === "weekly" ? "주간 종합 의견" : "금일 종합 의견"}
                     </label>
                     <textarea
                       rows={2}

@@ -1,8 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
+import { GameIntroBackdrop, GameIntroBanner } from "./GameIntroVisuals";
 import { Play, RotateCcw, Volume2, VolumeX, Wrench, Award, Zap, ShieldCheck, AlertCircle, AlertTriangle, CheckCircle2 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { gameAudio } from "../../lib/gameSounds";
 import { getGameCanvasFont } from "../../lib/gameFonts";
+import {
+  drawAtmosphericOverlay,
+  drawHexBolt3D,
+  getDiamondPlatePattern,
+  getSteelPattern,
+} from "../../lib/gameGraphics";
 
 interface HydraulicBoltingGameProps {
   onFinish: (score: number) => void;
@@ -649,67 +656,100 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
       }
 
       // --- RENDERING ---
-      // 1. Dark Steel Blueprint Mechanical Background
-      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.7);
-      bgGrad.addColorStop(0, "#0f172a");
-      bgGrad.addColorStop(1, "#020617");
+      // 1. Marine Engine-Room Diamond-Plate Steel Deck & Workshop Lamp
+      const diamondPat = getDiamondPlatePattern(ctx);
+      ctx.fillStyle = diamondPat || "#0f172a";
+      ctx.fillRect(0, 0, w, h);
+
+      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.72);
+      bgGrad.addColorStop(0, "rgba(56, 189, 248, 0.1)");
+      bgGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.42)");
+      bgGrad.addColorStop(1, "rgba(2, 6, 23, 0.85)");
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Blueprint grid lines
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.07)";
-      ctx.lineWidth = 1;
-      const gridStep = 32;
-      for (let x = 0; x < w; x += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-      }
-      for (let y = 0; y < h; y += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
-
-      // 2. Heavy Engine Flange / Cylinder Head Rim
+      // 2. Machined Heavy Engine Cylinder-Head Flange Rim
       const centerX = w / 2;
       const centerY = h / 2 + 10;
       const flangeRadius = Math.min(w, h) * 0.38;
 
-      // Outer Flange Plate (Steel bevel)
-      const flangeGrad = ctx.createRadialGradient(centerX, centerY, flangeRadius * 0.4, centerX, centerY, flangeRadius);
-      flangeGrad.addColorStop(0, "#1e293b");
-      flangeGrad.addColorStop(0.85, "#334155");
+      // Cast drop shadow under heavy steel flange
+      ctx.fillStyle = "rgba(2, 6, 23, 0.65)";
+      ctx.beginPath();
+      ctx.arc(centerX + 5, centerY + 7, flangeRadius + 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lathe-turned Outer Flange Plate with Brushed Steel Texture
+      const flangeGrad = ctx.createLinearGradient(
+        centerX - flangeRadius,
+        centerY - flangeRadius,
+        centerX + flangeRadius,
+        centerY + flangeRadius
+      );
+      flangeGrad.addColorStop(0, "#64748b");
+      flangeGrad.addColorStop(0.32, "#334155");
+      flangeGrad.addColorStop(0.68, "#475569");
       flangeGrad.addColorStop(1, "#1e293b");
       ctx.fillStyle = flangeGrad;
       ctx.beginPath();
       ctx.arc(centerX, centerY, flangeRadius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 4;
+
+      const steelPat = getSteelPattern(ctx, "mid");
+      if (steelPat) {
+        ctx.save();
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = steelPat;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, flangeRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Machined concentric turning grooves & chamfered outer lip
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.4)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, flangeRadius - 1, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Flange Inner Bore
-      ctx.fillStyle = "#090d16";
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, flangeRadius * 0.92, 0, Math.PI * 2);
+      ctx.arc(centerX, centerY, flangeRadius * 0.67, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Flange Inner Cylinder Bore with Deep Machined Shadow
+      const boreGrad = ctx.createRadialGradient(
+        centerX,
+        centerY,
+        flangeRadius * 0.12,
+        centerX,
+        centerY,
+        flangeRadius * 0.58
+      );
+      boreGrad.addColorStop(0, "#020617");
+      boreGrad.addColorStop(0.75, "#0b1324");
+      boreGrad.addColorStop(1, "#1e293b");
+      ctx.fillStyle = boreGrad;
       ctx.beginPath();
       ctx.arc(centerX, centerY, flangeRadius * 0.58, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#64748b";
+      ctx.strokeStyle = "#94a3b8";
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Pitch Circle Diameter (PCD) Guide Line
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
+      // Pitch Circle Diameter (PCD) Laser Guide Line
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.36)";
       ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 6]);
+      ctx.setLineDash([5, 6]);
       ctx.beginPath();
       ctx.arc(centerX, centerY, Math.min(w, h) * 0.32, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 3. Render Stud Bolts
+      // 3. Render Machined 3D Hexagonal Stud Bolts
       const selectedBoltId = stateRef.current.selectedBoltId;
       const hoveredBoltId = stateRef.current.hoveredBoltId;
       const boltRadius = Math.max(13, Math.min(w, h) * 0.038);
@@ -725,99 +765,82 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
         // Hover Reticle
         if (isHovered && !isSelected) {
           ctx.beginPath();
-          ctx.arc(0, 0, boltRadius + 6, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
+          ctx.arc(0, 0, boltRadius + 7, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
           ctx.lineWidth = 2;
           ctx.setLineDash([3, 3]);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        // Selected Bolt Glow & Targeting Pulse
+        // Selected Bolt Glow & Rotating Target Reticle
         if (isSelected) {
-          const pulse = Math.sin(time * 0.012) * 4;
+          const pulse = Math.sin(time * 0.012) * 3.5;
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
           ctx.beginPath();
-          ctx.arc(0, 0, boltRadius + 9 + pulse, 0, Math.PI * 2);
+          ctx.arc(0, 0, boltRadius + 10 + pulse, 0, Math.PI * 2);
           ctx.fillStyle = "rgba(250, 204, 21, 0.22)";
           ctx.fill();
+          ctx.restore();
+
           ctx.strokeStyle = "#facc15";
-          ctx.lineWidth = 2.5;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, boltRadius + 9 + pulse, 0, Math.PI * 2);
           ctx.stroke();
 
-          // Reticle corner ticks
           ctx.strokeStyle = "#fde047";
           ctx.lineWidth = 2;
-          const tickR = boltRadius + 14;
+          const tickR = boltRadius + 15;
           for (let rot = 0; rot < 4; rot++) {
-            const rotAng = (rot * Math.PI) / 2 + (time * 0.002);
+            const rotAng = (rot * Math.PI) / 2 + time * 0.002;
             ctx.beginPath();
-            ctx.arc(0, 0, tickR, rotAng - 0.2, rotAng + 0.2);
+            ctx.arc(0, 0, tickR, rotAng - 0.22, rotAng + 0.22);
             ctx.stroke();
           }
         }
-
-        // Bolt Nut Hexagon
-        let nutColor = "#64748b"; // default un-tightened
-        if (b.tightened) {
-          if (b.quality === "PERFECT") nutColor = "#22c55e";
-          else if (b.quality === "GOOD") nutColor = "#38bdf8";
-          else if (b.quality === "OVER") nutColor = "#ef4444";
-        } else if (b.quality === "UNDER") {
-          nutColor = "#f97316"; // under-torqued warning
-        } else if (isSelected) {
-          nutColor = "#eab308";
-        } else if (isHovered) {
-          nutColor = "#94a3b8";
-        }
-
-        ctx.fillStyle = nutColor;
-        ctx.beginPath();
-        for (let side = 0; side < 6; side++) {
-          const angle = (side / 6) * Math.PI * 2;
-          const hx = Math.cos(angle) * boltRadius;
-          const hy = Math.sin(angle) * boltRadius;
-          if (side === 0) ctx.moveTo(hx, hy);
-          else ctx.lineTo(hx, hy);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = "#0f172a";
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // Inner Stud Thread Hole
-        ctx.beginPath();
-        ctx.arc(0, 0, boltRadius * 0.42, 0, Math.PI * 2);
-        ctx.fillStyle = "#0f172a";
-        ctx.fill();
-
-        // Status Badge / Number
-        ctx.fillStyle = "#ffffff";
-        ctx.font = getGameCanvasFont(10, "black");
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-
-        if (b.tightened) {
-          if (b.quality === "PERFECT") {
-            ctx.fillText("★", 0, 0);
-          } else if (b.quality === "GOOD") {
-            ctx.fillText("✓", 0, 0);
-          } else if (b.quality === "OVER") {
-            ctx.fillText("✕", 0, 0);
-          }
-        } else if (b.quality === "UNDER") {
-          ctx.fillText("!", 0, 0);
-        } else {
-          ctx.fillText(`${i + 1}`, 0, 0);
-        }
-
         ctx.restore();
+
+        const boltState: "idle" | "active" | "done" | "over" = b.tightened
+          ? b.quality === "OVER"
+            ? "over"
+            : "done"
+          : isSelected
+          ? "active"
+          : "idle";
+
+        const badge = b.tightened
+          ? b.quality === "PERFECT"
+            ? "★"
+            : b.quality === "GOOD"
+            ? "✓"
+            : "✕"
+          : b.quality === "UNDER"
+          ? "!"
+          : `${i + 1}`;
+
+        drawHexBolt3D(ctx, b.x, b.y, boltRadius, b.angle, {
+          state: boltState,
+          progress: b.tightened ? 1 : b.quality === "UNDER" ? 0.5 : 0,
+          label: badge,
+        });
       }
 
-      // 4. Center Live Hydraulic Torque Dial Gauge
+      // 4. Center Brushed-Steel Precision Hydraulic Torque Dial Gauge
       const gaugeRadius = Math.min(w, h) * 0.16;
       ctx.save();
       ctx.translate(centerX, centerY);
+
+      // Metallic outer bezel
+      const bezelGrad = ctx.createLinearGradient(-gaugeRadius, -gaugeRadius, gaugeRadius, gaugeRadius);
+      bezelGrad.addColorStop(0, "#e2e8f0");
+      bezelGrad.addColorStop(0.5, "#475569");
+      bezelGrad.addColorStop(1, "#0f172a");
+      ctx.fillStyle = bezelGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, gaugeRadius + 4.5, 0, Math.PI * 2);
+      ctx.fill();
 
       // Gauge faceplate
       ctx.fillStyle = "#020617";
@@ -825,8 +848,15 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
       ctx.arc(0, 0, gaugeRadius, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
+
+      // Subtle glass specular arc on upper faceplate
+      ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+      ctx.beginPath();
+      ctx.arc(0, -gaugeRadius * 0.12, gaugeRadius * 0.85, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.closePath();
+      ctx.fill();
 
       // Golden Target Torque Arc (Center sweet spot)
       const arcStart = -Math.PI * 0.75;
@@ -1107,6 +1137,8 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
       }
       stateRef.current.floatingScores = nextFloaters;
 
+      drawAtmosphericOverlay(ctx, w, h, { vignette: 0.24 });
+
       ctx.restore(); // Restore DPR
 
       animId = requestAnimationFrame(render);
@@ -1239,43 +1271,44 @@ export default function HydraulicBoltingGame({ onFinish }: HydraulicBoltingGameP
         {gameState === "READY" && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20"
+            className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-5 text-center z-20 overflow-y-auto"
           >
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center mb-3 text-sky-400 shadow-lg">
-              <Wrench className="w-6 h-6" />
-            </div>
-            <h3 className="text-lg sm:text-xl font-black text-white mb-1">
-              엔진·축계 유압 볼팅 마스터
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 mb-4">
-              볼트를 직접 클릭해 공구를 장착하고 녹색 토크 구간에 맞춰 체결하세요.
-            </p>
+            <GameIntroBackdrop gameId="bolting" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-lg mb-5 text-left">
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-sky-400 mb-0.5">1. 볼트 직접 클릭</div>
-                <div className="text-xs font-bold text-white">전동 공구 장착</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">미체결 볼트를 직접 선택</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. Space · 체결 버튼</div>
-                <div className="text-xs font-bold text-white">녹색 구간 정밀 체결</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">정중앙 명중 시 +450점</div>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-                <div className="text-[11px] font-black text-rose-400 mb-0.5">3. 미달·과토크 감점</div>
-                <div className="text-xs font-bold text-white">범위 이탈 시 페널티</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">미달 -150점 · 과토크 -250점</div>
-              </div>
-            </div>
+            <div className="relative z-10 flex flex-col items-center w-full max-w-[500px]">
+              <GameIntroBanner
+                gameId="bolting"
+                title="엔진·축계 유압 볼팅 마스터"
+                subtitle="볼트를 직접 클릭해 공구를 장착하고 녹색 토크 구간에 맞춰 체결하세요."
+                icon={<Wrench className="w-3.5 h-3.5" />}
+              />
 
-            <button
-              onClick={startGame}
-              className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              볼팅 작업 시작
-            </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full mb-4 text-left">
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-sky-400 mb-0.5">1. 볼트 직접 클릭</div>
+                  <div className="text-xs font-bold text-white">전동 공구 장착</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">미체결 볼트를 직접 선택</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-emerald-400 mb-0.5">2. Space · 체결 버튼</div>
+                  <div className="text-xs font-bold text-white">녹색 구간 정밀 체결</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">정중앙 명중 시 +450점</div>
+                </div>
+                <div className="bg-slate-900/85 backdrop-blur-md border border-white/10 rounded-xl p-2.5 shadow-lg">
+                  <div className="text-[11px] font-black text-rose-400 mb-0.5">3. 미달·과토크 감점</div>
+                  <div className="text-xs font-bold text-white">범위 이탈 시 페널티</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">미달 -150점 · 과토크 -250점</div>
+                </div>
+              </div>
+
+              <button
+                onClick={startGame}
+                className="px-7 py-2.5 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-black text-sm rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                볼팅 작업 시작
+              </button>
+            </div>
           </div>
         )}
 

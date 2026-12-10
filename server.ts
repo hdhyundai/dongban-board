@@ -20,6 +20,8 @@ import {
   buildExecutiveReportHtml,
   buildExecutiveReportPlainText,
   cleanReportText,
+  dedupeExecutiveSection,
+  enforceReportConciseStyle,
   formatPureDateString,
   getTaskTypeLabel,
   getTeamNameById,
@@ -531,24 +533,27 @@ const REPORT_AI_SCHEMA = {
   properties: {
     reportTitle: {
       type: Type.STRING,
-      description: "공식적이고 간결한 보고서 제목 (예: HD현대삼호 동반성장부 일일 업무 실적 및 진행 현황 보고)",
+      description:
+        "공식적이고 간결한 보고서 제목 (일일: 'HD현대삼호 동반성장부 일일 업무 보고', 주간: 'HD현대삼호 동반성장부 주간 업무 실적 및 차주 계획 보고')",
     },
     executiveSummary: {
       type: Type.STRING,
-      description: "부서장/임원이 10초 안에 전체 현황을 파악할 수 있는 2~3문장의 핵심 종합 요약",
+      description:
+        "부서장/임원이 한눈에 전체 현황을 파악할 수 있는 단 1문장의 총평 (줄바꿈 및 '- ' 개조식 금지, 개별 업무명·장소 나열 금지, 전체 건수·완료율·전반적 중점 방향만 음/슴/함체로 간결하게 작성, '습니다/입니다' 절대 금지)",
     },
     keyHighlights: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
-      description: "진행완료된 핵심 성과, 진행예정 중점 과제, 포커스 일정 등 3~5개의 구체적인 핵심 포인트",
+      description:
+        "주간 보고 시에만 핵심 주간 성과·방향 1~3개 작성 (일일 보고 시 반드시 빈 배열 [] 반환 — 아래 표와 중복 방지, '습니다/입니다' 금지)",
     },
     completedOverview: {
       type: Type.STRING,
-      description: "진행완료된 업무들의 전반적인 성과와 의의를 정리한 1~2문장",
+      description: "빈 문자열 \"\" 반환 (단일 통합 표 사용)",
     },
     inProgressOverview: {
       type: Type.STRING,
-      description: "진행예정 업무들의 추진 계획과 핵심 주안점을 정리한 1~2문장",
+      description: "빈 문자열 \"\" 반환 (단일 통합 표 사용)",
     },
     taskSummaries: {
       type: Type.ARRAY,
@@ -558,36 +563,40 @@ const REPORT_AI_SCHEMA = {
           id: { type: Type.STRING, description: "입력된 task의 정확한 id" },
           summary: {
             type: Type.STRING,
-            description: "보고서 표의 세부내용 칸에 들어갈 간결하고 격식 있는 명사형/개조식 업무 설명 (원본 정보를 왜곡하지 않고 정돈)",
+            description:
+              "보고서 표의 세부내용 칸에 들어갈 간결한 개조식/명사형·음슴체 업무 설명 (내용이 2개 이상이면 '- ' 줄바꿈 개조식 활용, 제목 단순 반복 금지, '습니다/입니다' 절대 금지)",
           },
         },
         required: ["id", "summary"],
       },
-      description: "입력된 각 태스크의 세부 내용을 보고서 문체로 다듬은 목록",
+      description: "입력된 각 태스크의 세부 내용을 보고서 음슴체/개조식으로 다듬은 목록",
     },
     teamSummaries: {
       type: Type.ARRAY,
       items: {
         type: Type.OBJECT,
         properties: {
-          team: { type: Type.STRING, description: "파트명 (예: 기획과, 지원과 등)" },
-          summary: { type: Type.STRING, description: "해당 파트의 진행완료/진행예정 핵심 내용 1문장 요약" },
+          team: { type: Type.STRING, description: "파트명" },
+          summary: { type: Type.STRING, description: "빈 문자열 가능" },
         },
         required: ["team", "summary"],
       },
-      description: "업무가 존재하는 파트별 한 줄 추진 현황 요약",
+      description: "빈 배열 [] 가능 (파트별 분포는 수치로 자동 표기됨)",
     },
     followUps: {
       type: Type.ARRAY,
       items: {
         type: Type.OBJECT,
         properties: {
-          item: { type: Type.STRING, description: "후속 조치·마감 임박·협조 필요 안건명" },
+          item: { type: Type.STRING, description: "실제 특이사항·지연 리스크·협조 요청 안건명 (명사형)" },
           owner: {
             type: Type.STRING,
-            description: "담당 파트와 담당자를 '과명 이름 직급' 형식으로 기재 (예: '기획과 홍길동 책임', 개인 담당자가 없으면 '기획과')",
+            description: "담당 파트와 담당자를 '과명 이름 직급' 형식으로 기재",
           },
-          action: { type: Type.STRING, description: "구체적인 조치 방안 또는 익일 추진 계획" },
+          action: {
+            type: Type.STRING,
+            description: "구체적 대응 방안 또는 타 부서 협조 요청 내용 (음/슴/함체, '습니다/입니다' 금지)",
+          },
           priority: {
             type: Type.STRING,
             enum: ["높음", "보통", "참고"],
@@ -596,11 +605,13 @@ const REPORT_AI_SCHEMA = {
         },
         required: ["item", "owner", "action", "priority"],
       },
-      description: "등록된 진행예정 업무·포커스 업무·향후 일정을 바탕으로 도출한 주요 후속 조치 및 중점 추진 계획 (최대 5건)",
+      description:
+        "금일/금주 업무나 익일/차주 일정을 단순 복사하지 말 것! 오직 customContext에 명시되었거나 원문 메모에 명확한 리스크·지연·타 부서 협조 요청·결재 필요 사항이 있을 때만 최대 3건 작성. 해당 사항이 없으면 반드시 빈 배열 [] 반환.",
     },
     closingNote: {
       type: Type.STRING,
-      description: "보고서 하단에 들어갈 1~2문장의 간결한 종합 의견 및 향후 당부사항",
+      description:
+        "추가로 강조할 당부나 방향이 있을 때만 1줄 음/슴/함체 작성 (위 요약과 내용이 겹치거나 특별히 덧붙일 말이 없으면 빈 문자열 \"\" 반환)",
     },
   },
   required: [
@@ -675,7 +686,7 @@ async function generateStructuredReportDraft(options: {
     return t.startDate <= periodEndDate && t.endDate >= referenceDate;
   });
 
-  // Determine upcoming / next-day tasks (not already in targetTasksRaw)
+  // Determine upcoming tasks (next week for weekly report, next day~3 days for daily report)
   const targetIds = new Set(targetTasksRaw.map((t) => t.id));
   const upcomingTasksRaw = teamScopedTasks
     .filter(
@@ -689,7 +700,7 @@ async function generateStructuredReportDraft(options: {
         `${b.startDate} ${b.startTime || ""}`
       )
     )
-    .slice(0, 8);
+    .slice(0, reportType === "weekly" ? 12 : 8);
 
   const toReportItem = (t: any, forceTodo = false): ReportTaskItem => {
     const status = forceTodo
@@ -765,10 +776,18 @@ async function generateStructuredReportDraft(options: {
     description: truncateForAi(t.description, 220),
   });
 
+  const slashUpcomingStart = formatPureDateString(upcomingStartDate);
+  const slashUpcomingEnd = formatPureDateString(upcomingEndDate);
+  const upcomingPeriodLabel =
+    reportType === "weekly"
+      ? `차주 (${slashUpcomingStart} ~ ${slashUpcomingEnd})`
+      : `익일 (${slashUpcomingStart} ~ ${slashUpcomingEnd})`;
+
   const aiPayload = {
     reportType: reportType === "weekly" ? "주간 업무 보고서" : "일일 업무 보고서",
     referenceDate,
     periodLabel,
+    upcomingPeriodLabel,
     scopeLabel,
     customContext: customContext === "-" ? "없음" : customContext,
     metrics: {
@@ -781,28 +800,41 @@ async function generateStructuredReportDraft(options: {
     },
     completedTasks: completedTasks.slice(0, MAX_AI_TASKS_PER_GROUP).map(formatTaskForAi),
     inProgressTasks: inProgressTasks.slice(0, MAX_AI_TASKS_PER_GROUP).map(formatTaskForAi),
-    upcomingTasks: upcomingTasks.slice(0, 10).map(formatTaskForAi),
+    upcomingTasks: upcomingTasks.slice(0, 12).map(formatTaskForAi),
   };
 
   console.log(
     `[AI Report] Generating ${reportType} report for ${referenceDate} (${scopeLabel}): input=${rawTasks.length}, completed=${completedCount}, inProgress=${inProgressCount}, upcoming=${upcomingTasks.length}`
   );
 
-  const systemInstruction = `당신은 HD현대삼호 동반성장부의 수석 기획·보고 담당 AI입니다.
-실제 캘린더에 등록된 태스크 데이터(진행완료 업무, 진행예정 업무, 향후 일정)만을 근거로, 임원 및 부서장에게 즉시 보고할 수 있는 완성도 높은 공식 업무 보고서 초안을 JSON으로 작성합니다.
+  const reportTypeRule =
+    reportType === "weekly"
+      ? `8. 주간 업무 보고서 전용 기준:
+   - 시간 표현은 반드시 '금주' 및 '차주' 기준으로 작성하고, '익일' 또는 '내일' 표현은 절대 사용하지 말 것.
+   - keyHighlights는 주간 핵심 성과·방향성 위주로 최대 2~3개만 간결히 작성하고, 개별 표 행을 그대로 복붙하지 말 것.`
+      : `8. 일일 업무 보고서 전용 기준:
+   - 시간 표현은 반드시 '금일' 및 '익일' 기준으로 간결하게 작성할 것.
+   - 일일 보고는 초간결 1페이지 브리핑이므로 keyHighlights는 반드시 빈 배열([])로 두고, executiveSummary 1문장만으로 핵심 현황을 요약할 것.`;
+
+  const systemInstruction = `당신은 HD현대삼호 동반성장부의 수석 기획·보고 담당 AI임.
+실제 캘린더에 등록된 태스크 데이터(진행완료 업무, 진행예정 업무, 향후 일정)만을 근거로, 중복 없이 간결하고 가독성 높은 공식 업무 보고서 초안을 JSON으로 작성함.
 
 작성 원칙:
-1. 사실 기반 엄수: 입력 데이터에 없는 업무, 수치, 담당자를 절대 창작하거나 과장하지 마십시오.
-2. 명확한 구분: 날짜가 지난 업무는 '진행완료', 날짜가 지나지 않은 업무는 '진행예정'으로만 구분해 서술하고, '진행중'이라는 표현은 사용하지 마십시오.
-3. 간결하고 품격 있는 보고서 문체: 대기업 공식 보고서에 걸맞은 간결한 개조식/명사형 종결(~완료, ~예정)과 객관적 서술체를 사용하십시오.
-4. 빈 구간 처리: 진행완료 업무나 진행예정 업무가 0건인 경우 억지로 지어내지 말고, 현재 등록된 업무 기준 현황을 담백하게 기술하십시오.
-5. taskSummaries에는 입력된 completedTasks, inProgressTasks, upcomingTasks의 id에 대해 원문 메모(description)를 정돈한 간결한 1줄 설명을 제공하십시오. 메모가 '-'이면 제목과 일정/장소 정보를 바탕으로 1줄 이내로 정리하되 없는 사실은 넣지 마십시오.
-6. 추가 강조 사항(customContext)이 제공된 경우 종합 요약 또는 후속 조치에 자연스럽게 반영하십시오.
-7. 날짜 및 서식 표기: 문장 내에 연월일 또는 월일(기간 포함)이 들어갈 경우 슬래시(/)와 단일 괄호로 통일해 표기하십시오(예: (11/19), (2026/11/19), (11/23~24)). 이미 괄호 안에 날짜가 있으면 중복 괄호를 쓰지 마십시오. 또한 모든 항목의 시작과 끝에 불필요한 줄바꿈(빈 줄)을 절대 넣지 마십시오.`;
+1. 사실 기반 엄수: 입력 데이터에 없는 업무, 수치, 담당자를 절대 창작하거나 과장하지 말 것.
+2. 상태 구분 엄수: 날짜가 지난 업무는 '진행완료', 날짜가 지나지 않은 업무는 '진행예정'으로만 구분해 서술하고 '진행중' 표현은 사용하지 말 것.
+3. 문체 엄수 (음/슴/함체 필수): 모든 항목은 대기업 공식 보고서 문체인 음/슴/함체(~함, ~됨, ~임, ~있음, ~없음, ~예정임, ~완료함, ~추진함, ~요망, ~필요함) 또는 간결한 명사형(~완료, ~예정, ~추진)으로만 작성할 것. '~습니다', '~입니다', '~합니다', '~됩니다', '~하겠습니다', '~바랍니다' 등 합쇼체 종결어미를 절대 사용하지 말 것.
+4. 섹션 간 중복 절대 금지 (가장 중요):
+   - 보고서는 [1. 핵심 요약] → [2. 금일/금주 업무 현황 통합 표] → [3. 익일/차주 주요 일정 표] → [4. 특이사항 및 협조 요청(실제 이슈가 있을 때만)] 순서로 구성됨.
+   - executiveSummary는 줄바꿈 없는 단 1문장의 전체 총평만 작성하고 개별 업무명을 나열하지 말 것.
+   - followUps에는 2번·3번 표에 이미 적힌 일반 업무나 일정을 절대 재탕하지 말 것! customContext에 별도 기재된 강조사항이나, 메모(description)에 명확한 지연·리스크·타 부서 협조·임원 보고 필요 사항이 있을 때만 기재하고, 없으면 반드시 빈 배열([])로 반환할 것.
+   - closingNote도 앞선 요약과 겹치지 않는 추가 당부가 있을 때만 1줄 작성하고, 없으면 빈 문자열("")로 반환할 것.
+5. taskSummaries 작성: 입력된 각 태스크의 원문 메모(description)를 정돈한 간결한 개조식/음슴체 설명을 제공할 것(2가지 이상이면 '- ' 줄바꿈 개조식 활용). 메모가 '-'이면 제목을 그대로 복붙하지 말고 일정·장소·성격을 반영해 1줄로 간결히 정리하되 없는 사실은 넣지 말 것.
+6. 날짜 및 서식 표기: 문장 내에 연월일 또는 월일(기간 포함)이 들어갈 경우 슬래시(/)와 단일 괄호로 통일해 표기할 것(예: (11/19), (2026/11/19), (11/23~24)). 이미 괄호 안에 날짜가 있으면 중복 괄호를 쓰지 말 것. 모든 항목의 시작과 끝에 불필요한 줄바꿈(빈 줄)을 절대 넣지 말 것.
+${reportTypeRule}`;
 
   const userPrompt = `다음 HD현대삼호 동반성장부 업무 데이터를 바탕으로 공식 ${
-    reportType === "weekly" ? "주간" : "일일"
-  } 업무 보고서 초안을 작성해 주십시오.\n\n[업무 데이터]\n${JSON.stringify(
+    reportType === "weekly" ? "주간(금주 실적 · 차주 계획)" : "일일(금일 현황 · 익일 일정)"
+  } 업무 보고서 초안을 음/슴/함체 및 개조식으로 작성할 것.\n\n[업무 데이터]\n${JSON.stringify(
     aiPayload
   )}`;
 
@@ -837,12 +869,17 @@ async function generateStructuredReportDraft(options: {
     throw new Error("AI 보고서 응답 형식을 해석하는 중 오류가 발생했습니다. 다시 시도해주세요.");
   }
 
+  const polishReportField = (raw: unknown): string => {
+    if (typeof raw !== "string") return "";
+    return enforceReportConciseStyle(normalizeSentenceDates(cleanReportText(raw)));
+  };
+
   // Merge AI polished task summaries back into deterministic task arrays (guarantees 0 dropped tasks)
   const summaryMap = new Map<string, string>();
   if (Array.isArray(parsed.taskSummaries)) {
     for (const ts of parsed.taskSummaries) {
       if (ts?.id && typeof ts?.summary === "string") {
-        const cleaned = normalizeSentenceDates(cleanReportText(ts.summary));
+        const cleaned = polishReportField(ts.summary);
         if (cleaned) summaryMap.set(String(ts.id), cleaned);
       }
     }
@@ -850,7 +887,7 @@ async function generateStructuredReportDraft(options: {
 
   const enrichTasks = (list: ReportTaskItem[]) =>
     list.map((t) => {
-      const cleanedDesc = normalizeSentenceDates(cleanReportText(t.description));
+      const cleanedDesc = polishReportField(t.description);
       return {
         ...t,
         title: normalizeSentenceDates(cleanReportText(t.title)),
@@ -860,51 +897,89 @@ async function generateStructuredReportDraft(options: {
     });
 
   const aiTeamSummaryMap = new Map<string, string>();
-  if (Array.isArray(parsed.teamSummaries)) {
+  if (reportType === "weekly" && Array.isArray(parsed.teamSummaries)) {
     for (const ts of parsed.teamSummaries) {
       if (ts?.team && typeof ts?.summary === "string") {
-        aiTeamSummaryMap.set(
-          cleanReportText(ts.team),
-          normalizeSentenceDates(cleanReportText(ts.summary))
-        );
+        aiTeamSummaryMap.set(cleanReportText(ts.team), polishReportField(ts.summary));
       }
     }
   }
 
-  const teamSummaries = Array.from(teamCountMap.entries()).map(([team, counts]) => ({
-    team,
-    completedCount: counts.completed,
-    inProgressCount: counts.inProgress,
-    summary:
-      aiTeamSummaryMap.get(team) ||
-      `진행완료 ${counts.completed}건, 진행예정 ${counts.inProgress}건`,
-  }));
+  // Team summary breakdown is exclusive to Weekly reports
+  const teamSummaries =
+    reportType === "weekly"
+      ? Array.from(teamCountMap.entries()).map(([team, counts]) => ({
+          team,
+          completedCount: counts.completed,
+          inProgressCount: counts.inProgress,
+          summary:
+            aiTeamSummaryMap.get(team) ||
+            `진행완료 ${counts.completed}건, 진행예정 ${counts.inProgress}건`,
+        }))
+      : [];
+
+  const hasCustomContext = customContext !== "-" && customContext.length > 0;
+  const knownTaskTitleNorms = [...targetItems, ...upcomingTasks].map((t) =>
+    cleanReportText(t.title).replace(/\s+/g, "").toLowerCase()
+  );
+  const issueKeywordRe = /(?:협조|지원\s*요청|지연|리스크|이슈|주의|결재|보고|검토\s*필요|긴급|미확정|변경|조율|특이)/;
 
   const followUps = Array.isArray(parsed.followUps)
     ? parsed.followUps
         .filter((f: any) => f && f.item && f.action)
-        .slice(0, 6)
         .map((f: any) => ({
-          item: normalizeSentenceDates(cleanReportText(f.item)),
+          item: polishReportField(f.item),
           owner: cleanReportText(f.owner || "-") || "-",
-          action: normalizeSentenceDates(cleanReportText(f.action)),
+          action: polishReportField(f.action),
           priority: (["높음", "보통", "참고"].includes(f.priority)
             ? f.priority
             : "보통") as "높음" | "보통" | "참고",
         }))
+        .filter((f: any) => {
+          // If no customContext was given, drop boilerplate follow-ups that merely echo a scheduled task title
+          if (hasCustomContext) return true;
+          const normItem = f.item.replace(/\s+/g, "").toLowerCase();
+          const echoesExistingTask = knownTaskTitleNorms.some(
+            (tn) => tn.length >= 4 && (normItem.includes(tn) || tn.includes(normItem))
+          );
+          if (!echoesExistingTask) return true;
+          return issueKeywordRe.test(`${f.item} ${f.action}`);
+        })
+        .slice(0, 3)
     : [];
 
   const defaultTitle =
     reportType === "weekly"
-      ? "HD현대삼호 동반성장부 주간 업무 현황 및 계획 보고"
-      : "HD현대삼호 동반성장부 일일 업무 실적 및 예정 현황 보고";
+      ? "HD현대삼호 동반성장부 주간 업무 실적 및 차주 계획 보고"
+      : "HD현대삼호 동반성장부 일일 업무 보고";
+
+  const fallbackSummary = `${
+    reportType === "weekly"
+      ? `금주(${slashRefDate}~${slashPeriodEndDate})`
+      : `금일(${slashRefDate})`
+  } 기준 총 ${totalCount}건 중 진행완료 ${completedCount}건, 진행예정 ${inProgressCount}건임.`;
+
+  const rawExecSummary =
+    typeof parsed.executiveSummary === "string" && cleanReportText(parsed.executiveSummary)
+      ? polishReportField(parsed.executiveSummary)
+      : fallbackSummary;
+
+  const rawKeyHighlights =
+    reportType === "weekly" && Array.isArray(parsed.keyHighlights)
+      ? parsed.keyHighlights
+          .map((h: any) => polishReportField(h))
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+
+  const dedupedSection1 = dedupeExecutiveSection(rawExecSummary, rawKeyHighlights);
 
   return {
     reportType,
     docNumber,
     reportTitle:
       typeof parsed.reportTitle === "string" && cleanReportText(parsed.reportTitle)
-        ? normalizeSentenceDates(cleanReportText(parsed.reportTitle))
+        ? polishReportField(parsed.reportTitle)
         : defaultTitle,
     periodLabel,
     referenceDate,
@@ -920,27 +995,10 @@ async function generateStructuredReportDraft(options: {
       focus: focusCount,
       completionRate,
     },
-    executiveSummary:
-      typeof parsed.executiveSummary === "string" && cleanReportText(parsed.executiveSummary)
-        ? normalizeSentenceDates(cleanReportText(parsed.executiveSummary))
-        : `${
-            reportType === "weekly"
-              ? `(${slashRefDate}~${slashPeriodEndDate})`
-              : `(${slashRefDate})`
-          } 기준 총 ${totalCount}건의 업무 중 진행완료 ${completedCount}건, 진행예정 ${inProgressCount}건입니다.`,
-    keyHighlights: Array.isArray(parsed.keyHighlights)
-      ? parsed.keyHighlights
-          .map((h: any) => normalizeSentenceDates(cleanReportText(h)))
-          .filter(Boolean)
-      : [],
-    completedOverview:
-      typeof parsed.completedOverview === "string"
-        ? normalizeSentenceDates(cleanReportText(parsed.completedOverview))
-        : "",
-    inProgressOverview:
-      typeof parsed.inProgressOverview === "string"
-        ? normalizeSentenceDates(cleanReportText(parsed.inProgressOverview))
-        : "",
+    executiveSummary: dedupedSection1.executiveSummary || fallbackSummary,
+    keyHighlights: dedupedSection1.keyHighlights,
+    completedOverview: "",
+    inProgressOverview: "",
     completedTasks: enrichTasks(completedTasks),
     inProgressTasks: enrichTasks(inProgressTasks),
     upcomingTasks: enrichTasks(upcomingTasks),
@@ -948,7 +1006,7 @@ async function generateStructuredReportDraft(options: {
     followUps,
     closingNote:
       typeof parsed.closingNote === "string"
-        ? normalizeSentenceDates(cleanReportText(parsed.closingNote))
+        ? polishReportField(parsed.closingNote)
         : "",
   };
 }
@@ -963,7 +1021,7 @@ async function generateWeeklyReport() {
     const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
     const subjectPeriod = formatPureDateString(draft.periodLabel).replace(/\s*\(당일\)$/, "");
     await sendEmailToAll(
-      `[동반성장부] 주간 업무 현황 및 계획 보고 (${subjectPeriod})`,
+      `[동반성장부] 주간 업무 실적 및 차주 계획 보고 (${subjectPeriod})`,
       buildExecutiveReportPlainText(draft),
       htmlContent
     );
@@ -983,7 +1041,7 @@ async function generateDailyReport() {
     });
     const htmlContent = buildExecutiveReportHtml(draft, { includeCta: true });
     await sendEmailToAll(
-      `[동반성장부] 일일 업무 실적 및 진행 현황 보고 (${formatPureDateString(draft.referenceDate)})`,
+      `[동반성장부] 일일 업무 보고 (${formatPureDateString(draft.referenceDate)})`,
       buildExecutiveReportPlainText(draft),
       htmlContent
     );
