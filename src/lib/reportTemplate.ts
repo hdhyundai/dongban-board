@@ -774,7 +774,7 @@ interface ReportVisualContext {
 }
 
 function sz(basePx: number, scale: number): string {
-  const scaled = Math.round((basePx * scale + 1) * 2) / 2;
+  const scaled = Math.round((basePx * scale + 5) * 2) / 2;
   return `${scaled}px`;
 }
 
@@ -1039,10 +1039,10 @@ function renderTaskRows(
       return `
         <tr style="background-color: ${bg};">
           ${statusBadgeCell}
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; border: 1px solid ${border}; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId, vis)}</td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, scale)}; ${titleEmphasisStyle} border: 1px solid ${border}; line-height: 1.45; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${renderedTitle}</td>
-          <td style="padding: 10px 12px; text-align: left; vertical-align: middle; font-size: ${sz(12, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; line-height: 1.52; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText, vis)}</td>
-          <td style="padding: 10px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.35; word-break: keep-all; overflow-wrap: break-word;">${datePart ? `<div style="font-weight: 700; color: ${dateColor};${dateStroke}">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; font-weight: 700; color: ${timeColor}; margin-top: 2px;${timeStroke}">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
+          <td style="padding: 11px 8px; text-align: center; vertical-align: middle; border: 1px solid ${border}; word-break: keep-all; overflow-wrap: break-word;">${renderOwnerCellHtml(owner.team, owner.person, task.teamId, vis)}</td>
+          <td style="padding: 11px 13px; text-align: left; vertical-align: middle; font-size: ${sz(12.5, scale)}; ${titleEmphasisStyle} border: 1px solid ${border}; line-height: 1.48; word-break: keep-all; overflow-wrap: break-word;">${focusMark}${renderedTitle}</td>
+          <td style="padding: 11px 13px; text-align: left; vertical-align: middle; font-size: ${sz(12, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; line-height: 1.55; word-break: keep-all; overflow-wrap: break-word;">${renderMultilineHtml(detailText, vis)}</td>
+          <td style="padding: 11px 8px; text-align: center; vertical-align: middle; font-size: ${sz(11.5, scale)}; font-weight: 400; color: ${inkSecondary}; border: 1px solid ${border}; font-variant-numeric: tabular-nums; line-height: 1.38; word-break: keep-all; overflow-wrap: break-word;">${datePart ? `<div style="font-weight: 700; color: ${dateColor};${dateStroke}">${escapeHtml(datePart)}</div>` : ''}${timePart ? `<div style="font-size: ${sz(11, scale)}; font-weight: 700; color: ${timeColor}; margin-top: 2px;${timeStroke}">${escapeHtml(timePart)}</div>` : ''}${locationStr}</td>
         </tr>
       `;
     })
@@ -1068,7 +1068,7 @@ export function buildExecutiveReportHtml(
     forPrint = false,
     forEmail = false,
     paperStyle = 'paper',
-    fontStyle = 'handwriting',
+    fontStyle = 'formal',
     paperTextureUrl = '',
   } = options;
   const isWeekly = draft.reportType === 'weekly';
@@ -1424,15 +1424,15 @@ export function buildExecutiveReportHtml(
     ].join(' ');
   }
 
-  const paperPaddingLeft = isLined ? '54px' : forPrint ? '26px' : '34px';
-  const paperPaddingRight = forPrint ? '26px' : '34px';
-  const paperPaddingY = forPrint ? '24px' : '34px';
+  const paperPaddingLeft = isLined ? '50px' : forPrint ? '24px' : '26px';
+  const paperPaddingRight = forPrint ? '24px' : '26px';
+  const paperPaddingY = forPrint ? '24px' : '28px';
 
   const containerStyle = forPrint
     ? `width: 100%; max-width: 100%; margin: 0; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} font-family: ${fontBase}; font-weight: 400; color: ${vis.inkPrimary}; word-break: keep-all; overflow-wrap: break-word;`
     : isPaper
-      ? `width: 100%; max-width: 960px; margin: 4px auto 28px auto; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} border: 1px solid #D8CEBC; border-radius: 2px; font-family: ${fontBase}; font-weight: 400; color: ${vis.inkPrimary}; box-shadow: inset 0 0 46px rgba(132, 108, 76, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(45, 36, 24, 0.14), 0 9px 0 -4px #F1EADE, 0 9px 2px -3px rgba(45, 36, 24, 0.16), 0 18px 0 -8px #E7DEC9, 0 18px 3px -7px rgba(45, 36, 24, 0.14), 0 24px 48px -14px rgba(38, 29, 18, 0.28); word-break: keep-all; overflow-wrap: break-word;`
-      : `width: 100%; max-width: 960px; margin: 0 auto 20px auto; padding: 32px 34px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; font-weight: 400; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
+      ? `width: 100%; max-width: 860px; margin: 4px auto 28px auto; padding: ${paperPaddingY} ${paperPaddingRight} ${paperPaddingY} ${paperPaddingLeft}; ${paperBackgroundCss} border: 1px solid #D8CEBC; border-radius: 2px; font-family: ${fontBase}; font-weight: 400; color: ${vis.inkPrimary}; box-shadow: inset 0 0 46px rgba(132, 108, 76, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(45, 36, 24, 0.14), 0 9px 0 -4px #F1EADE, 0 9px 2px -3px rgba(45, 36, 24, 0.16), 0 18px 0 -8px #E7DEC9, 0 18px 3px -7px rgba(45, 36, 24, 0.14), 0 24px 48px -14px rgba(38, 29, 18, 0.28); word-break: keep-all; overflow-wrap: break-word;`
+      : `width: 100%; max-width: 860px; margin: 0 auto 20px auto; padding: 28px 26px; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; font-family: ${fontBase}; font-weight: 400; color: #0f172a; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); word-break: keep-all; overflow-wrap: break-word;`;
 
   const authorShort = cleanReportText(draft.authorName);
   const signatureInkColor = isPaper ? '#1D3557' : '#334155';
@@ -1683,10 +1683,10 @@ export function buildImageEmailHtml(options: {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse; background-color: ${outerBg};">
     <tr>
       <td align="center" style="padding: 0;">
-        <table role="presentation" width="840" cellspacing="0" cellpadding="0" border="0" style="width: 100%; max-width: 840px; border-collapse: collapse; margin: 0 auto;">
+        <table role="presentation" width="884" cellspacing="0" cellpadding="0" border="0" style="width: 100%; max-width: 884px; border-collapse: collapse; margin: 0 auto;">
           <tr>
             <td style="padding: 0; text-align: center;">
-              <img src="${imageSrc}" alt="${safeTitle}${safePeriod ? ` (${safePeriod})` : ''}" width="840" style="display: block; width: 100%; max-width: 840px; height: auto; margin: 0 auto; border: 1px solid ${isPaper ? '#D5CBB8' : '#CBD5E1'}; border-radius: 4px; background-color: ${isPaper ? '#FAF6EC' : '#ffffff'};" />
+              <img src="${imageSrc}" alt="${safeTitle}${safePeriod ? ` (${safePeriod})` : ''}" width="884" style="display: block; width: 100%; max-width: 884px; height: auto; margin: 0 auto; border: 1px solid ${isPaper ? '#D5CBB8' : '#CBD5E1'}; border-radius: 4px; background-color: ${isPaper ? '#FAF6EC' : '#ffffff'};" />
             </td>
           </tr>
           ${ctaBlock}

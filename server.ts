@@ -691,7 +691,7 @@ async function buildServerInlineReportImage(
   } = {}
 ): Promise<EmailInlineImagePayload | undefined> {
   const paperStyle: ReportPaperStyle = options.paperStyle || "paper";
-  const fontStyle: ReportFontStyle = options.fontStyle || "handwriting";
+  const fontStyle: ReportFontStyle = options.fontStyle || "formal";
   try {
     const { buffer, mimeType } = await renderReportDraftToImageBuffer(draft, {
       paperStyle,
@@ -1300,13 +1300,13 @@ async function generateWeeklyReport(req?: express.Request) {
       includeCta: true,
       forEmail: true,
       paperStyle: "paper",
-      fontStyle: "handwriting",
+      fontStyle: "formal",
     });
     const subjectPeriod = formatPureDateString(draft.periodLabel).replace(/\s*\(당일\)$/, "");
     const subject = `[동반성장부] 주간 업무 실적 및 차주 계획 보고 (${subjectPeriod})`;
     const inlineImage = await buildServerInlineReportImage(draft, subject, req, {
       paperStyle: "paper",
-      fontStyle: "handwriting",
+      fontStyle: "formal",
     });
     await sendEmailToAll(
       subject,
@@ -1332,12 +1332,12 @@ async function generateDailyReport(req?: express.Request) {
       includeCta: true,
       forEmail: true,
       paperStyle: "paper",
-      fontStyle: "handwriting",
+      fontStyle: "formal",
     });
     const subject = `[동반성장부] 일일 업무 보고 (${formatPureDateString(draft.referenceDate)})`;
     const inlineImage = await buildServerInlineReportImage(draft, subject, req, {
       paperStyle: "paper",
-      fontStyle: "handwriting",
+      fontStyle: "formal",
     });
     await sendEmailToAll(
       subject,

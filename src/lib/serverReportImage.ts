@@ -19,6 +19,14 @@ import {
   stripEmphasisMarkers,
 } from "./reportTemplate";
 
+// Safely resolve default exports in both ESM (tsx dev) and CJS (esbuild dist/server.cjs prod)
+function resolveDefaultFn<T extends (...args: any[]) => any>(mod: any, name: string): T {
+  if (typeof mod === "function") return mod as T;
+  if (typeof mod?.default === "function") return mod.default as T;
+  if (typeof mod?.default?.default === "function") return mod.default.default as T;
+  throw new Error(`${name} export could not be resolved as a function (typeof=${typeof mod})`);
+}
+
 type VNode =
   | string
   | {
@@ -48,13 +56,19 @@ function h(
   };
 }
 
-interface LoadedFontBuffers {
+interface LoadedHandwritingFonts {
   nanumPen: ArrayBuffer;
   gaeguRegular: ArrayBuffer;
   gaeguBold: ArrayBuffer;
 }
 
-let cachedFontsPromise: Promise<LoadedFontBuffers> | null = null;
+interface LoadedFormalFonts {
+  notoRegular: ArrayBuffer;
+  notoBold: ArrayBuffer;
+}
+
+let cachedHandwritingFontsPromise: Promise<LoadedHandwritingFonts> | null = null;
+let cachedFormalFontsPromise: Promise<LoadedFormalFonts> | null = null;
 let cachedPaperTextureDataUri: string | null = null;
 
 async function fetchGoogleFontTtfUrls(cssUrl: string): Promise<string[]> {
@@ -76,9 +90,41 @@ async function fetchBinaryBuffer(url: string): Promise<ArrayBuffer> {
   return await res.arrayBuffer();
 }
 
-async function loadKoreanHandwritingFonts(): Promise<LoadedFontBuffers> {
-  if (!cachedFontsPromise) {
-    cachedFontsPromise = (async () => {
+async function loadFormalFonts(): Promise<LoadedFormalFonts> {
+  if (!cachedFormalFontsPromise) {
+    cachedFormalFontsPromise = (async () => {
+      const notoUrls = await fetchGoogleFontTtfUrls(
+        "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700"
+      ).catch(() => [
+        "https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLQ.ttf",
+        "https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzg01eLQ.ttf",
+      ]);
+
+      const notoRegUrl =
+        notoUrls[0] ||
+        "https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLQ.ttf";
+      const notoBoldUrl =
+        notoUrls[1] ||
+        notoUrls[0] ||
+        "https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzg01eLQ.ttf";
+
+      const [notoRegular, notoBold] = await Promise.all([
+        fetchBinaryBuffer(notoRegUrl),
+        fetchBinaryBuffer(notoBoldUrl),
+      ]);
+
+      return { notoRegular, notoBold };
+    })().catch((err) => {
+      cachedFormalFontsPromise = null;
+      throw err;
+    });
+  }
+  return cachedFormalFontsPromise;
+}
+
+async function loadKoreanHandwritingFonts(): Promise<LoadedHandwritingFonts> {
+  if (!cachedHandwritingFontsPromise) {
+    cachedHandwritingFontsPromise = (async () => {
       const [nanumUrls, gaeguUrls] = await Promise.all([
         fetchGoogleFontTtfUrls(
           "https://fonts.googleapis.com/css2?family=Nanum+Pen+Script"
@@ -112,11 +158,11 @@ async function loadKoreanHandwritingFonts(): Promise<LoadedFontBuffers> {
 
       return { nanumPen, gaeguRegular, gaeguBold };
     })().catch((err) => {
-      cachedFontsPromise = null;
+      cachedHandwritingFontsPromise = null;
       throw err;
     });
   }
-  return cachedFontsPromise;
+  return cachedHandwritingFontsPromise;
 }
 
 function getPaperTextureDataUri(): string | null {
@@ -125,6 +171,19 @@ function getPaperTextureDataUri(): string | null {
     path.resolve(process.cwd(), "src/assets/images/report_paper_texture_1796862397432.jpg"),
     path.resolve(process.cwd(), "dist/assets/report_paper_texture_1796862397432.jpg"),
   ];
+  try {
+    const distAssetsDir = path.resolve(process.cwd(), "dist/assets");
+    if (fs.existsSync(distAssetsDir)) {
+      const hashedTexture = fs
+        .readdirSync(distAssetsDir)
+        .find((f) => f.startsWith("report_paper_texture_") && /\.(?:jpg|jpeg|png)$/i.test(f));
+      if (hashedTexture) {
+        candidatePaths.push(path.join(distAssetsDir, hashedTexture));
+      }
+    }
+  } catch {
+    // ignore scan errors
+  }
   for (const p of candidatePaths) {
     try {
       if (fs.existsSync(p)) {
@@ -346,7 +405,7 @@ function renderRichTextLine(
             {
               display: "flex",
               fontFamily: typo.boldFont,
-              fontSize: Math.round((fontSize - 1.5) * 10) / 10,
+              fontSize: Math.round((fontSize + typo.bodySizeOffset) * 10) / 10,
               fontWeight: 700,
               color: typo.inkPrimary,
               lineHeight: 1.48,
@@ -502,25 +561,64 @@ export async function renderReportDraftToImageBuffer(
     fontStyle?: ReportFontStyle;
   } = {}
 ): Promise<{ buffer: Buffer; mimeType: "image/jpeg" | "image/png" }> {
-  const { paperStyle = "paper", fontStyle = "handwriting" } = options;
-  const fonts = await loadKoreanHandwritingFonts();
+  const { paperStyle = "paper", fontStyle = "formal" } = options;
+  const isFormal = fontStyle === "formal";
+  const satoriFonts = isFormal
+    ? await loadFormalFonts().then((f) => [
+        {
+          name: "Noto Sans KR",
+          data: f.notoRegular,
+          weight: 400 as const,
+          style: "normal" as const,
+        },
+        {
+          name: "Noto Sans KR",
+          data: f.notoBold,
+          weight: 700 as const,
+          style: "normal" as const,
+        },
+      ])
+    : await loadKoreanHandwritingFonts().then((f) => [
+        {
+          name: "Nanum Pen Script",
+          data: f.nanumPen,
+          weight: 400 as const,
+          style: "normal" as const,
+        },
+        {
+          name: "Gaegu",
+          data: f.gaeguRegular,
+          weight: 400 as const,
+          style: "normal" as const,
+        },
+        {
+          name: "Gaegu",
+          data: f.gaeguBold,
+          weight: 700 as const,
+          style: "normal" as const,
+        },
+      ]);
   const paperTextureUri = getPaperTextureDataUri();
 
   const isWeekly = draft.reportType === "weekly";
   const isPaper = paperStyle === "paper" || paperStyle === "lined";
 
-  // Pair Nanum Pen Script (400) for airy natural handwriting body with Gaegu Bold (700) for crisp titles/categories/key points
-  const bodyFont =
-    fontStyle === "neatHand" ? "Gaegu" : "Nanum Pen Script";
-  const boldFont = "Gaegu";
-  const bodyScale = fontStyle === "neatHand" ? 0.84 : 1.0;
-  const bsz = (penPx: number) => Math.round(penPx * bodyScale);
-  const hsz = (gaeguPx: number) => Math.round(gaeguPx);
+  // Formal uses crisp corporate Noto Sans KR (400/700); handwriting pairs Nanum Pen Script / Gaegu
+  const bodyFont = isFormal
+    ? "Noto Sans KR"
+    : fontStyle === "neatHand"
+      ? "Gaegu"
+      : "Nanum Pen Script";
+  const boldFont = isFormal ? "Noto Sans KR" : "Gaegu";
+  const bodyScale = isFormal ? 0.67 : fontStyle === "neatHand" ? 0.84 : 1.0;
+  const headingScale = isFormal ? 0.80 : 1.0;
+  const bsz = (penPx: number) => Math.round((penPx * bodyScale + 4) * 10) / 10;
+  const hsz = (gaeguPx: number) => Math.round((gaeguPx * headingScale + 4) * 10) / 10;
 
   const typo: TypographyTheme = {
     bodyFont,
     boldFont,
-    bodySizeOffset: 0,
+    bodySizeOffset: fontStyle === "handwriting" ? -1.5 : 0,
     inkPrimary: isPaper ? "#12100E" : "#0F172A",
     inkSecondary: isPaper ? "#1E1A16" : "#334155",
     inkMuted: isPaper ? "#3E372F" : "#64748B",
@@ -767,7 +865,7 @@ export async function renderReportDraftToImageBuffer(
             alignItems: "center",
             justifyContent: "center",
             width: colWidths[i],
-            padding: "9px 6px",
+            padding: "11px 8px",
             fontFamily: typo.boldFont,
             fontSize: hsz(17),
             fontWeight: 700,
@@ -1607,7 +1705,7 @@ export async function renderReportDraftToImageBuffer(
         flexDirection: "column",
         position: "relative",
         width: "100%",
-        padding: "32px 34px 28px 34px",
+        padding: "26px 26px 24px 26px",
       },
       [
         // Top Institutional Double Ink Rule
@@ -1973,15 +2071,15 @@ export async function renderReportDraftToImageBuffer(
     ),
   ];
 
-  // Desk outer frame + stacked paper sheet visual
+  // Desk outer frame + stacked paper sheet visual (compact 884px width prevents email downscaling)
   const rootTree = h(
     "div",
     {
       display: "flex",
       flexDirection: "column",
       alignItems: "center",
-      width: 1008,
-      padding: "24px 24px 30px 24px",
+      width: 884,
+      padding: "12px 12px 16px 12px",
       backgroundColor: isPaper ? "#E6DFD1" : "#EEF1F5",
     },
     h(
@@ -1990,52 +2088,35 @@ export async function renderReportDraftToImageBuffer(
         display: "flex",
         flexDirection: "column",
         position: "relative",
-        width: 960,
+        width: 860,
         backgroundColor: isPaper ? "#FAF6EC" : "#FFFFFF",
         border: `1px solid ${isPaper ? "#D5CBB8" : "#CBD5E1"}`,
         borderRadius: isPaper ? 2 : 8,
         overflow: "hidden",
         boxShadow: isPaper
-          ? "0 14px 32px rgba(45, 36, 24, 0.22)"
-          : "0 4px 18px rgba(15, 23, 42, 0.08)",
+          ? "0 10px 24px rgba(45, 36, 24, 0.20)"
+          : "0 4px 16px rgba(15, 23, 42, 0.08)",
       },
       sheetChildren
     )
   );
 
-  const svg = await satori(rootTree as any, {
-    width: 1008,
-    fonts: [
-      {
-        name: "Nanum Pen Script",
-        data: fonts.nanumPen,
-        weight: 400,
-        style: "normal",
-      },
-      {
-        name: "Gaegu",
-        data: fonts.gaeguRegular,
-        weight: 400,
-        style: "normal",
-      },
-      {
-        name: "Gaegu",
-        data: fonts.gaeguBold,
-        weight: 700,
-        style: "normal",
-      },
-    ],
+  const satoriFn = resolveDefaultFn<typeof satori>(satori, "satori");
+  const svg = await satoriFn(rootTree as any, {
+    width: 884,
+    fonts: satoriFonts,
   });
 
   const resvg = new Resvg(svg, {
     fitTo: {
       mode: "width",
-      value: 1560,
+      value: 1640,
     },
   });
   const pngBuffer = Buffer.from(resvg.render().asPng());
   try {
-    const jpegBuffer = await sharp(pngBuffer)
+    const sharpFn = resolveDefaultFn<typeof sharp>(sharp, "sharp");
+    const jpegBuffer = await sharpFn(pngBuffer)
       .jpeg({ quality: 88, mozjpeg: true })
       .toBuffer();
     return { buffer: jpegBuffer, mimeType: "image/jpeg" };

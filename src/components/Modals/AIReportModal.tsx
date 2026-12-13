@@ -112,7 +112,7 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
   const [paperStyle, setPaperStyle] = useState<ReportPaperStyle>("paper");
-  const [fontStyle, setFontStyle] = useState<ReportFontStyle>("handwriting");
+  const [fontStyle, setFontStyle] = useState<ReportFontStyle>("formal");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [copiedType, setCopiedType] = useState<"text" | "html" | "image" | null>(null);
   const [isCapturingImage, setIsCapturingImage] = useState(false);
@@ -373,14 +373,14 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
     outerHost.style.position = "fixed";
     outerHost.style.left = "-14000px";
     outerHost.style.top = "0";
-    outerHost.style.width = "1008px";
+    outerHost.style.width = "884px";
     outerHost.style.pointerEvents = "none";
     outerHost.style.zIndex = "-9999";
 
     const stage = document.createElement("div");
     stage.className = readyFontClass;
-    stage.style.width = "1008px";
-    stage.style.padding = "24px 24px 28px 24px";
+    stage.style.width = "884px";
+    stage.style.padding = "12px 12px 16px 12px";
     stage.style.boxSizing = "border-box";
     stage.style.backgroundColor = isPaperSurface ? "#E6DFD1" : "#EEF1F5";
     stage.innerHTML = captureHtml;
@@ -963,9 +963,9 @@ export default function AIReportModal({ onClose }: AIReportModalProps) {
                   <div className="flex items-center gap-0.5 p-0.5 bg-stone-100 rounded-lg border border-stone-200">
                     {(
                       [
+                        { id: "formal", label: "공식 서체" },
                         { id: "handwriting", label: "펜 손글씨" },
                         { id: "neatHand", label: "노트 손글씨" },
-                        { id: "formal", label: "공식 서체" },
                       ] as const
                     ).map((opt) => (
                       <button
