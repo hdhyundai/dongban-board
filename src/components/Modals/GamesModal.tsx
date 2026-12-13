@@ -280,7 +280,7 @@ export default function GamesModal({ onClose }: GamesModalProps) {
           <div className="flex justify-between items-center mb-2 lg:mb-3 px-1">
             <h2 className="text-[14px] lg:text-[15.5px] font-black text-white flex items-center gap-1.5 tracking-tight">
               <Building2 className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>HD조선소 아케이드</span>
+              <span>HD현대삼호 아케이드</span>
             </h2>
             <button
               onClick={onClose}
